@@ -1,9 +1,9 @@
 # DayFlow Mobile — Google Play Store Release & Upload Guide (v1.0.0)
 
-> **Document Version:** 1.0.0  
-> **Prepared:** November 24, 2026  
+> **Document Version:** 1.0.1  
+> **Prepared:** December 2, 2026  
 > **Application ID:** `com.dayflowapp.mobile`  
-> **Version Code / Version Name:** `1` / `"1.0.0"`  
+> **Version Code / Version Name:** `2` / `"1.0.1"`  
 > **Target / Min SDK:** `targetSdk = 36` (Android 16) / `minSdk = 26` (Android 8.0)  
 > **Production Backend URL:** `https://dayflowlive.com/api/`
 
@@ -215,9 +215,9 @@ In the left sidebar, go to **Grow users → Store presence → Main store listin
    c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab
    ```
 5. Verify Play Console displays:
-   - **Version code:** `1` (`1.0.0`)
+   - **Version code:** `2` (`1.0.1`)
    - **Target SDK:** `36`
-6. Under **Release details → Release name**, leave as `1 (1.0.0)` and paste the **Release notes**:
+6. Under **Release details → Release name**, leave as `2 (1.0.1)` and paste the **Release notes**:
    ```xml
    <en-US>
    Initial production release of DayFlow Mobile (v1.0.0):
