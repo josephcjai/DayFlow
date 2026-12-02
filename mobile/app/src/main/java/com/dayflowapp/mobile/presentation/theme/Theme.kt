@@ -59,8 +59,12 @@ fun DayFlowTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = palette.background.toArgb()
-            window.navigationBarColor = palette.background.toArgb()
+            if (android.os.Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = palette.background.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = palette.background.toArgb()
+            }
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = palette.isLight
             insetsController.isAppearanceLightNavigationBars = palette.isLight

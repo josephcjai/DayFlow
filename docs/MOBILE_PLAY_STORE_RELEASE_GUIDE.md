@@ -4,7 +4,7 @@
 > **Prepared:** November 24, 2026  
 > **Application ID:** `com.dayflowapp.mobile`  
 > **Version Code / Version Name:** `1` / `"1.0.0"`  
-> **Target / Min SDK:** `targetSdk = 35` (Android 15) / `minSdk = 26` (Android 8.0)  
+> **Target / Min SDK:** `targetSdk = 36` (Android 16) / `minSdk = 26` (Android 8.0)  
 > **Production Backend URL:** `https://dayflowlive.com/api/`
 
 ---
@@ -216,7 +216,7 @@ In the left sidebar, go to **Grow users → Store presence → Main store listin
    ```
 5. Verify Play Console displays:
    - **Version code:** `1` (`1.0.0`)
-   - **Target SDK:** `35`
+   - **Target SDK:** `36`
 6. Under **Release details → Release name**, leave as `1 (1.0.0)` and paste the **Release notes**:
    ```xml
    <en-US>
