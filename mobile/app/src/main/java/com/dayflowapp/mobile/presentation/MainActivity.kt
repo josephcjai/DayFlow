@@ -1,5 +1,6 @@
 package com.dayflowapp.mobile.presentation
 
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,6 +32,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,11 +48,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.dayflowapp.mobile.presentation.widget.DayFlowWidgetReceiver
 import androidx.fragment.app.FragmentActivity
@@ -176,7 +183,8 @@ fun DashboardScreen(
     val authState by authViewModel.uiState.collectAsState()
     val context = LocalContext.current
     val activity = context as? FragmentActivity
-    var selectedNavIndex by remember { mutableIntStateOf(0) } // 0 = Schedule, 1 = Habits, 2 = Todos
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var selectedNavIndex by rememberSaveable { mutableIntStateOf(0) } // 0 = Schedule, 1 = Habits, 2 = Todos
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val settingsState by settingsViewModel.uiState.collectAsState()
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -217,8 +225,10 @@ fun DashboardScreen(
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
+            .background(BackgroundDark)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier),
         containerColor = BackgroundDark,
         topBar = {
             Surface(
@@ -228,44 +238,88 @@ fun DashboardScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "DayFlow",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = DayFlowPrimary,
-                            letterSpacing = (-0.5).sp
-                        )
+                    // Left: Brand + User & Cloud Sync Status (weight 1f so actions never wrap/crush)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "DayFlow",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DayFlowPrimary,
+                                letterSpacing = (-0.5).sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
 
-                        if (authState.isDemoMode) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = DayFlowSecondary.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "DEMO",
-                                    color = DayFlowSecondary,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                            if (authState.isDemoMode) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = DayFlowSecondary.copy(alpha = 0.2f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "DEMO",
+                                        color = DayFlowSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = authState.displayName ?: if (authState.isDemoMode) "Demo User" else "Active User",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = " • ",
+                                fontSize = 10.sp,
+                                color = TextMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = if (authState.isDemoMode) "Local Storage" else "Cloud Sync",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (authState.isDemoMode) DayFlowSecondary else StatusDone,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Right: Compact fixed-size controls (always single-line even with App Lock enabled)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Surface(
-                            modifier = Modifier.clickable { showSettingsSheet = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { showSettingsSheet = true },
                             color = SurfaceElevated,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, TextMuted.copy(alpha = 0.3f))
                         ) {
-                            Box(modifier = Modifier.padding(6.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Settings,
                                     contentDescription = "Settings",
@@ -274,98 +328,64 @@ fun DashboardScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            modifier = Modifier.padding(end = 10.dp)
-                        ) {
-                            Text(
-                                text = authState.displayName ?: if (authState.isDemoMode) "Demo User" else "Active User",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = if (authState.isDemoMode) "Local Storage" else "Docker Sync",
-                                fontSize = 10.sp,
-                                color = if (authState.isDemoMode) DayFlowSecondary else StatusDone
-                            )
-                        }
 
-                        if (isBiometricLockEnabled || hasBiometrics) {
+                        if (isBiometricLockEnabled) {
                             Surface(
-                                modifier = Modifier.clickable {
-                                    isUnlocked = false
-                                },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clickable { isUnlocked = false },
                                 color = SurfaceElevated,
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, TextMuted.copy(alpha = 0.3f))
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Lock,
                                         contentDescription = "Lock App",
                                         tint = DayFlowSecondary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Lock",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = DayFlowSecondary
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
                         }
 
                         Surface(
-                            modifier = Modifier.clickable {
-                                val appWidgetManager = AppWidgetManager.getInstance(context)
-                                val myProvider = ComponentName(context, DayFlowWidgetReceiver::class.java)
-                                if (appWidgetManager.isRequestPinAppWidgetSupported) {
-                                    appWidgetManager.requestPinAppWidget(myProvider, null, null)
-                                }
-                            },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable {
+                                    val appWidgetManager = AppWidgetManager.getInstance(context)
+                                    val myProvider = ComponentName(context, DayFlowWidgetReceiver::class.java)
+                                    if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                                        appWidgetManager.requestPinAppWidget(myProvider, null, null)
+                                    }
+                                },
                             color = SurfaceElevated,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, TextMuted.copy(alpha = 0.3f))
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Widgets,
                                     contentDescription = "Pin Widget",
                                     tint = DayFlowPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Widget",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DayFlowPrimary
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+
                         Surface(
-                            modifier = Modifier.clickable {
-                                SlotNotificationScheduler.cancelReminder(context)
-                                onLogout()
-                            },
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clickable {
+                                    SlotNotificationScheduler.cancelReminder(context)
+                                    onLogout()
+                                },
                             color = SurfaceElevated,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, TextMuted.copy(alpha = 0.3f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -379,7 +399,9 @@ fun DashboardScreen(
                                     text = "Logout",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = DayFlowSecondary
+                                    color = DayFlowSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -388,57 +410,59 @@ fun DashboardScreen(
             }
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = SurfaceDark,
-                tonalElevation = 8.dp
-            ) {
-                NavigationBarItem(
-                    selected = selectedNavIndex == 0,
-                    onClick = { selectedNavIndex = 0 },
-                    icon = {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = "Schedule")
-                    },
-                    label = { Text("Schedule", fontSize = 11.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = DayFlowPrimary,
-                        selectedTextColor = DayFlowPrimary,
-                        unselectedIconColor = TextMuted,
-                        unselectedTextColor = TextMuted,
-                        indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+            if (!isLandscape) {
+                NavigationBar(
+                    containerColor = SurfaceDark,
+                    tonalElevation = 8.dp
+                ) {
+                    NavigationBarItem(
+                        selected = selectedNavIndex == 0,
+                        onClick = { selectedNavIndex = 0 },
+                        icon = {
+                            Icon(Icons.Default.CalendarMonth, contentDescription = "Schedule")
+                        },
+                        label = { Text("Schedule", fontSize = 11.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = DayFlowPrimary,
+                            selectedTextColor = DayFlowPrimary,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted,
+                            indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+                        )
                     )
-                )
 
-                NavigationBarItem(
-                    selected = selectedNavIndex == 1,
-                    onClick = { selectedNavIndex = 1 },
-                    icon = {
-                        Icon(Icons.Default.EmojiEvents, contentDescription = "Habits")
-                    },
-                    label = { Text("Habits", fontSize = 11.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = DayFlowSecondary,
-                        selectedTextColor = DayFlowSecondary,
-                        unselectedIconColor = TextMuted,
-                        unselectedTextColor = TextMuted,
-                        indicatorColor = DayFlowSecondary.copy(alpha = 0.15f)
+                    NavigationBarItem(
+                        selected = selectedNavIndex == 1,
+                        onClick = { selectedNavIndex = 1 },
+                        icon = {
+                            Icon(Icons.Default.EmojiEvents, contentDescription = "Habits")
+                        },
+                        label = { Text("Habits", fontSize = 11.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = DayFlowSecondary,
+                            selectedTextColor = DayFlowSecondary,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted,
+                            indicatorColor = DayFlowSecondary.copy(alpha = 0.15f)
+                        )
                     )
-                )
 
-                NavigationBarItem(
-                    selected = selectedNavIndex == 2,
-                    onClick = { selectedNavIndex = 2 },
-                    icon = {
-                        Icon(Icons.Default.Checklist, contentDescription = "Todos & Notes")
-                    },
-                    label = { Text("Todos", fontSize = 11.sp) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = DayFlowPrimary,
-                        selectedTextColor = DayFlowPrimary,
-                        unselectedIconColor = TextMuted,
-                        unselectedTextColor = TextMuted,
-                        indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+                    NavigationBarItem(
+                        selected = selectedNavIndex == 2,
+                        onClick = { selectedNavIndex = 2 },
+                        icon = {
+                            Icon(Icons.Default.Checklist, contentDescription = "Todos & Notes")
+                        },
+                        label = { Text("Todos", fontSize = 11.sp) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = DayFlowPrimary,
+                            selectedTextColor = DayFlowPrimary,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted,
+                            indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+                        )
                     )
-                )
+                }
             }
         }
     ) { innerPadding ->
@@ -447,14 +471,70 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (selectedNavIndex) {
-                0 -> ScheduleTimelineScreen(viewModel = scheduleViewModel)
-                1 -> HabitsScreen(viewModel = habitsViewModel)
-                2 -> TodosScreen(viewModel = todosViewModel)
+            if (isLandscape) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    NavigationRail(
+                        containerColor = SurfaceDark,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        NavigationRailItem(
+                            selected = selectedNavIndex == 0,
+                            onClick = { selectedNavIndex = 0 },
+                            icon = { Icon(Icons.Default.CalendarMonth, contentDescription = "Schedule") },
+                            label = { Text("Schedule", fontSize = 10.sp) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = DayFlowPrimary,
+                                selectedTextColor = DayFlowPrimary,
+                                unselectedIconColor = TextMuted,
+                                unselectedTextColor = TextMuted,
+                                indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+                            )
+                        )
+                        NavigationRailItem(
+                            selected = selectedNavIndex == 1,
+                            onClick = { selectedNavIndex = 1 },
+                            icon = { Icon(Icons.Default.EmojiEvents, contentDescription = "Habits") },
+                            label = { Text("Habits", fontSize = 10.sp) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = DayFlowSecondary,
+                                selectedTextColor = DayFlowSecondary,
+                                unselectedIconColor = TextMuted,
+                                unselectedTextColor = TextMuted,
+                                indicatorColor = DayFlowSecondary.copy(alpha = 0.15f)
+                            )
+                        )
+                        NavigationRailItem(
+                            selected = selectedNavIndex == 2,
+                            onClick = { selectedNavIndex = 2 },
+                            icon = { Icon(Icons.Default.Checklist, contentDescription = "Todos & Notes") },
+                            label = { Text("Todos", fontSize = 10.sp) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = DayFlowPrimary,
+                                selectedTextColor = DayFlowPrimary,
+                                unselectedIconColor = TextMuted,
+                                unselectedTextColor = TextMuted,
+                                indicatorColor = DayFlowPrimary.copy(alpha = 0.15f)
+                            )
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (selectedNavIndex) {
+                            0 -> ScheduleTimelineScreen(viewModel = scheduleViewModel)
+                            1 -> HabitsScreen(viewModel = habitsViewModel)
+                            2 -> TodosScreen(viewModel = todosViewModel)
+                        }
+                    }
+                }
+            } else {
+                when (selectedNavIndex) {
+                    0 -> ScheduleTimelineScreen(viewModel = scheduleViewModel)
+                    1 -> HabitsScreen(viewModel = habitsViewModel)
+                    2 -> TodosScreen(viewModel = todosViewModel)
+                }
             }
 
             // Biometric Quick-Resume Lock Overlay
-            if ((isBiometricLockEnabled || hasBiometrics) && !isUnlocked) {
+            if (isBiometricLockEnabled && !isUnlocked) {
                 Surface(
                     color = BackgroundDark.copy(alpha = 0.98f),
                     modifier = Modifier.fillMaxSize()

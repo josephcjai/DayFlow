@@ -1,5 +1,6 @@
 package com.dayflowapp.mobile.presentation.todos
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,10 +17,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,14 +74,15 @@ fun TodosScreen(
     val activeContent by viewModel.activeContent.collectAsState()
     val notesSaveStatus by viewModel.notesSaveStatus.collectAsState()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Todos, 1: Strategy Notes
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0: Todos, 1: Strategy Notes
     var newTodoTitle by remember { mutableStateOf("") }
     var selectedPriority by remember { mutableStateOf(TodoPriority.MEDIUM) }
     var selectedCategory by remember { mutableStateOf("Work") }
     var showCategoryMenu by remember { mutableStateOf(false) }
 
     // Editor View Mode (0: Edit, 1: Preview)
-    var editorMode by remember { mutableIntStateOf(0) }
+    var editorMode by rememberSaveable { mutableIntStateOf(0) }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     // Dialog state for scheduling & deletion
     var schedulingTodo by remember { mutableStateOf<TodoEntity?>(null) }
@@ -101,7 +105,8 @@ fun TodosScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .then(if (selectedTab == 1 && isLandscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 6.dp else 12.dp)
         ) {
             // Header Bar
             Row(
@@ -112,19 +117,21 @@ fun TodosScreen(
                 Column {
                     Text(
                         text = if (selectedTab == 0) "Weekly Todos & Strategy" else "Notes & Scratchpad",
-                        fontSize = 20.sp,
+                        fontSize = if (isLandscape) 17.sp else 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
-                    Text(
-                        text = if (selectedTab == 0) {
-                            "${allTodos.count { it.isCompleted }}/${allTodos.size} goals completed"
-                        } else {
-                            "Multi-sheet Markdown journal & code blocks"
-                        },
-                        fontSize = 12.sp,
-                        color = TextMuted
-                    )
+                    if (!isLandscape) {
+                        Text(
+                            text = if (selectedTab == 0) {
+                                "${allTodos.count { it.isCompleted }}/${allTodos.size} goals completed"
+                            } else {
+                                "Multi-sheet Markdown journal & code blocks"
+                            },
+                            fontSize = 12.sp,
+                            color = TextMuted
+                        )
+                    }
                 }
 
                 // Sub-tabs (Todos / Notes)
@@ -486,14 +493,14 @@ fun TodosScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .then(if (isLandscape) Modifier else Modifier.weight(1f)),
                     colors = CardDefaults.cardColors(containerColor = SurfaceDark),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp)
+                            .then(if (isLandscape) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+                            .padding(if (isLandscape) 10.dp else 14.dp)
                     ) {
                         // Card Top Action Bar: View Switcher (Edit/Preview) + Status Pill + Actions
                         Row(
@@ -778,7 +785,7 @@ fun TodosScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
+                                .then(if (isLandscape) Modifier.heightIn(min = 220.dp) else Modifier.weight(1f))
                         ) {
                             if (editorMode == 0) {
                                 OutlinedTextField(
@@ -792,7 +799,13 @@ fun TodosScreen(
                                             lineHeight = 18.sp
                                         )
                                     },
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = if (isLandscape) {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 220.dp)
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    },
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = DayFlowPrimary.copy(alpha = 0.6f),
                                         unfocusedBorderColor = SurfaceElevated,
@@ -806,10 +819,9 @@ fun TodosScreen(
                             } else {
                                 Column(
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .then(if (isLandscape) Modifier.fillMaxWidth().heightIn(min = 220.dp) else Modifier.fillMaxSize().verticalScroll(rememberScrollState()))
                                         .background(SurfaceElevated.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
                                         .padding(12.dp)
-                                        .verticalScroll(rememberScrollState())
                                 ) {
                                     MarkdownRenderer(markdown = activeContent)
                                 }

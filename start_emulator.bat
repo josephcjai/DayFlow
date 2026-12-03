@@ -11,7 +11,7 @@ echo Waiting for emulator to boot up...
 
 echo.
 echo Emulator booted! Launching DayFlow...
-"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" wait-for-device shell am start -n com.dayflow.app/.presentation.MainActivity
+"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe" wait-for-device shell am start -n com.dayflowapp.mobile/.presentation.MainActivity
 
 echo.
 echo DayFlow is running on your Pixel 6 emulator.

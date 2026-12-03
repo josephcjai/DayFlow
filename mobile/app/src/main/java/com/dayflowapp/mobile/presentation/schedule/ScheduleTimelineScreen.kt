@@ -1,5 +1,6 @@
 package com.dayflowapp.mobile.presentation.schedule
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +30,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -85,6 +87,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import com.dayflowapp.mobile.domain.model.AnalyticsScope
 import com.dayflowapp.mobile.domain.model.CategoryDistributionItem
@@ -153,12 +157,9 @@ fun ScheduleTimelineScreen(
     }
 
     val monthYearTitle = uiState.selectedDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundDark)
-    ) {
+    val scheduleControlsContent: @Composable () -> Unit = {
         // 1. Week Navigation Header or Contextual Selection Header
         if (uiState.isSelectionMode) {
             Surface(
@@ -212,16 +213,23 @@ fun ScheduleTimelineScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = if (isLandscape) 12.dp else 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = monthYearTitle,
-                    fontSize = 17.sp,
+                    fontSize = if (isLandscape) 15.sp else 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 if (uiState.selectedDate != LocalDate.now()) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -482,9 +490,11 @@ fun ScheduleTimelineScreen(
         )
 
         Spacer(modifier = Modifier.height(2.dp))
+    }
 
+    val scheduleTimelineContent: @Composable (Modifier) -> Unit = { containerModifier ->
         // 4. Pull-to-Refresh & 48-Slot Timeline List with Bulk Actions
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = containerModifier) {
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = { viewModel.refreshSchedule() },
@@ -726,6 +736,43 @@ fun ScheduleTimelineScreen(
         }
     }
 
+    if (isLandscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BackgroundDark)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.46f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 12.dp)
+            ) {
+                scheduleControlsContent()
+            }
+            VerticalDivider(
+                color = SurfaceElevated,
+                thickness = 1.dp,
+                modifier = Modifier.fillMaxHeight()
+            )
+            scheduleTimelineContent(
+                Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight()
+            )
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BackgroundDark)
+        ) {
+            scheduleControlsContent()
+            scheduleTimelineContent(Modifier.fillMaxSize())
+        }
+    }
+
     // Bulk Category Picker BottomSheet
     if (uiState.isCategoryPickerOpen) {
         BulkCategoryPickerBottomSheet(
@@ -806,19 +853,25 @@ fun TimelineSlotItem(
     ) {
         // Left Column: Time label
         Column(
-            modifier = Modifier.width(62.dp),
+            modifier = Modifier
+                .width(68.dp)
+                .padding(end = 6.dp),
             horizontalAlignment = Alignment.Start
         ) {
             Text(
                 text = row.timeLabel,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = if (row.isCurrentSlot) FontWeight.Bold else FontWeight.Medium,
-                color = if (row.isCurrentSlot) DayFlowPrimary else TextSecondary
+                color = if (row.isCurrentSlot) DayFlowPrimary else TextSecondary,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = row.endTimeLabel,
                 fontSize = 10.sp,
-                color = TextMuted
+                color = TextMuted,
+                maxLines = 1,
+                softWrap = false
             )
         }
 

@@ -70,7 +70,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.launch
 import com.dayflowapp.mobile.R
@@ -465,22 +466,20 @@ fun AuthScreen(
                             focusManager.clearFocus()
                             coroutineScope.launch {
                                 try {
-                                    val credentialManager = CredentialManager.create(context)
+                                    val activityContext = context.findActivity() ?: context
+                                    val credentialManager = CredentialManager.create(activityContext)
                                     val serverClientId = viewModel.getGoogleClientId()
 
-                                    val googleIdOption = GetGoogleIdOption.Builder()
-                                        .setFilterByAuthorizedAccounts(false)
-                                        .setServerClientId(serverClientId)
-                                        .setAutoSelectEnabled(false)
+                                    val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId)
                                         .build()
 
                                     val request = GetCredentialRequest.Builder()
-                                        .addCredentialOption(googleIdOption)
+                                        .addCredentialOption(signInWithGoogleOption)
                                         .build()
 
                                     val result = credentialManager.getCredential(
                                         request = request,
-                                        context = context
+                                        context = activityContext
                                     )
 
                                     val credential = result.credential
@@ -492,9 +491,14 @@ fun AuthScreen(
                                     }
                                 } catch (e: GetCredentialCancellationException) {
                                     android.util.Log.w("AuthScreen", "Google Sign-In sheet dismissed or cancelled: " + e.message)
+                                } catch (e: NoCredentialException) {
+                                    android.util.Log.e("AuthScreen", "No Google credentials available: " + e.message, e)
+                                    viewModel.setErrorMessage(e.localizedMessage ?: "No Google account available on this device")
                                 } catch (e: GetCredentialException) {
+                                    android.util.Log.e("AuthScreen", "Google Sign-In failed (${e.type}): ${e.message}", e)
                                     viewModel.setErrorMessage(e.localizedMessage ?: "Google Sign-In failed")
                                 } catch (e: Exception) {
+                                    android.util.Log.e("AuthScreen", "Google Sign-In error: ${e.message}", e)
                                     viewModel.setErrorMessage(e.localizedMessage ?: "Google Sign-In error")
                                 }
                             }
@@ -688,3 +692,9 @@ private fun customTextFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = TextPrimary,
     cursorColor = DayFlowPrimary
 )
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
