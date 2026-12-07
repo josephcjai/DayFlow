@@ -9,6 +9,15 @@ import { isValidUuid } from '../utils/uuidValidation.js';
 import { sendError } from '../utils/errorHandler.js';
 
 const router = Router();
+const MAX_CATEGORIES_PER_USER = parseInt(process.env.MAX_CATEGORIES_PER_USER || '50', 10);
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+
+function sanitizeCategoryIcon(raw: unknown): string {
+  if (typeof raw !== 'string') return '📌';
+  const cleaned = raw.replace(/[<>"'&]/g, '').trim().slice(0, 10);
+  return cleaned.length > 0 ? cleaned : '📌';
+}
+
 router.use(authMiddleware);
 
 export const DEFAULT_USER_CATEGORIES = [
@@ -103,8 +112,14 @@ router.post('/', async (req: AuthenticatedRequest, res) => {
       return res.status(400).json({ error: 'Category name cannot exceed 50 characters' });
     }
 
-    const cleanIcon = (typeof icon === 'string' && icon.trim().length > 0) ? icon.trim().slice(0, 10) : '📌';
-    const cleanColor = (typeof color === 'string' && color.trim().length > 0) ? color.trim().slice(0, 30) : '#64748b';
+    const cleanIcon = sanitizeCategoryIcon(icon);
+    let cleanColor = '#64748b';
+    if (color !== undefined && color !== null && color !== '') {
+      if (typeof color !== 'string' || !HEX_COLOR_REGEX.test(color.trim())) {
+        return res.status(400).json({ error: 'Category color must be a valid hex color (e.g. #3b82f6)' });
+      }
+      cleanColor = color.trim();
+    }
     const cleanIsProductive = Boolean(isProductive);
     const cleanSortOrder = Number.isInteger(sortOrder) ? sortOrder : 0;
 
@@ -134,6 +149,15 @@ router.post('/', async (req: AuthenticatedRequest, res) => {
           [cleanName, cleanIcon, cleanColor, cleanIsProductive, cleanSortOrder, existing.rows[0].id, userId]
         );
         return res.status(201).json({ message: 'Category restored and updated successfully', category: unarchiveRes.rows[0] });
+      }
+
+      // H1: Enforce per-user category quota before inserting a new category
+      const countRes = await executeQuery(
+        `SELECT COUNT(*)::int AS count FROM user_categories WHERE user_id = $1`,
+        [userId]
+      );
+      if ((countRes.rows[0]?.count ?? 0) >= MAX_CATEGORIES_PER_USER) {
+        return res.status(400).json({ error: `Category limit reached (maximum ${MAX_CATEGORIES_PER_USER} categories per account).` });
       }
 
       // Insert new category
@@ -196,6 +220,15 @@ router.put('/:id', async (req: AuthenticatedRequest, res) => {
       }
     }
 
+    let cleanColor: string | null = null;
+    if (color !== undefined && color !== null) {
+      if (typeof color !== 'string' || !HEX_COLOR_REGEX.test(color.trim())) {
+        return res.status(400).json({ error: 'Category color must be a valid hex color (e.g. #3b82f6)' });
+      }
+      cleanColor = color.trim();
+    }
+    const cleanIcon: string | null = icon !== undefined ? sanitizeCategoryIcon(icon) : null;
+
     try {
       // 1. Fetch existing category
       const existingRes = await executeQuery(
@@ -244,8 +277,8 @@ router.put('/:id', async (req: AuthenticatedRequest, res) => {
          RETURNING id, name, icon, color, is_productive as "isProductive", is_system as "isSystem", is_archived as "isArchived", sort_order as "sortOrder"`,
         [
           cleanName || null,
-          icon !== undefined ? String(icon).slice(0, 10) : null,
-          color !== undefined ? String(color).slice(0, 30) : null,
+          cleanIcon,
+          cleanColor,
           typeof isProductive === 'boolean' ? isProductive : null,
           Number.isInteger(sortOrder) ? sortOrder : null,
           typeof isArchived === 'boolean' ? isArchived : null,
@@ -291,8 +324,8 @@ router.put('/:id', async (req: AuthenticatedRequest, res) => {
       }
 
       if (cleanName) item.name = cleanName;
-      if (icon !== undefined) item.icon = String(icon).slice(0, 10);
-      if (color !== undefined) item.color = String(color).slice(0, 30);
+      if (cleanIcon !== null) item.icon = cleanIcon;
+      if (cleanColor !== null) item.color = cleanColor;
       if (typeof isProductive === 'boolean') item.isProductive = isProductive;
       if (typeof isArchived === 'boolean') item.isArchived = isArchived;
       if (Number.isInteger(sortOrder)) item.sortOrder = sortOrder;

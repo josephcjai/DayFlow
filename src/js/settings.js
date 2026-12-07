@@ -8,11 +8,11 @@
  * 5. Gamification Targets (Daily Points Goal, Todo Completion Rewards)
  * 6. 1-Click JSON Data Export & Backup
  */
-import { generateTimeSlots } from './grid.js?v=2.10.4';
-import { STATE, getUserStorageKey, saveStateToStorage, setActiveDateFormat, getActiveCategories, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive, cascadeCategoryRenameLocally, saveCategoriesToStorage, syncCategoriesWithApi, markCategoryPendingSave, clearCategoryPendingSave, purgeAllUserData } from './state.js?v=2.10.4';
-import { playNotificationSound, requestNotificationPermission, getNotificationPermissionStatus, updateNotificationBellUI } from './notifications.js?v=2.10.4';
-import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.4';
-import { showToast, escapeHtml, generateUUID } from './utils.js?v=2.10.4';
+import { generateTimeSlots } from './grid.js?v=2.10.5';
+import { STATE, getUserStorageKey, saveStateToStorage, setActiveDateFormat, getActiveCategories, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive, cascadeCategoryRenameLocally, saveCategoriesToStorage, syncCategoriesWithApi, markCategoryPendingSave, clearCategoryPendingSave, purgeAllUserData } from './state.js?v=2.10.5';
+import { playNotificationSound, requestNotificationPermission, getNotificationPermissionStatus, updateNotificationBellUI } from './notifications.js?v=2.10.5';
+import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.5';
+import { showToast, escapeHtml, generateUUID, sanitizeColor } from './utils.js?v=2.10.5';
 
 export const DEFAULT_DAY_TEMPLATES = [
   {
@@ -1358,8 +1358,8 @@ export function renderCategoriesManagementUI(onChangedCallback) {
 
     row.innerHTML = `
       <div class="category-manage-info">
-        <span class="category-color-dot" style="background-color: ${cat.color || '#64748b'};"></span>
-        <span class="category-manage-icon">${cat.icon || '📌'}</span>
+        <span class="category-color-dot" style="background-color: ${sanitizeColor(cat.color)};"></span>
+        <span class="category-manage-icon">${escapeSettingsHtml(cat.icon || '📌')}</span>
         <span class="category-manage-name">${escapeSettingsHtml(cat.name)}</span>
         <div class="category-manage-badges">
           ${isSystem ? '<span class="category-badge-system">System Default</span>' : ''}
@@ -1417,8 +1417,8 @@ export function renderCategoriesManagementUI(onChangedCallback) {
 
       row.innerHTML = `
         <div class="category-manage-info">
-          <span class="category-color-dot" style="background-color: ${cat.color || '#64748b'};"></span>
-          <span class="category-manage-icon">${cat.icon || '📌'}</span>
+          <span class="category-color-dot" style="background-color: ${sanitizeColor(cat.color)};"></span>
+          <span class="category-manage-icon">${escapeSettingsHtml(cat.icon || '📌')}</span>
           <span class="category-manage-name" style="text-decoration: line-through;">${escapeSettingsHtml(cat.name)}</span>
           <div class="category-manage-badges">
             <span class="category-badge-archived">Archived</span>

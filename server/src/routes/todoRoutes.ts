@@ -10,6 +10,11 @@ import { isValidUuid } from '../utils/uuidValidation.js';
 import { sendError } from '../utils/errorHandler.js';
 
 const router = Router();
+const isProd = process.env.NODE_ENV === 'production';
+const MAX_TODOS_PER_WEEK = parseInt(process.env.MAX_TODOS_PER_WEEK || '200', 10);
+const MAX_NOTE_SHEETS_PER_WEEK = parseInt(process.env.MAX_NOTE_SHEETS_PER_WEEK || '20', 10);
+const MAX_SHEET_CONTENT_CHARS = parseInt(process.env.MAX_SHEET_CONTENT_CHARS || '50000', 10);
+const MAX_NOTES_TOTAL_BYTES = parseInt(process.env.MAX_NOTES_TOTAL_BYTES || '150000', 10);
 
 // Enforce authMiddleware on all todo & notes routes
 router.use(authMiddleware);
@@ -90,17 +95,18 @@ router.post('/todo', async (req: AuthenticatedRequest, res) => {
     if (dueDate && !isValidDateRange(dueDate)) {
       return res.status(400).json({ error: 'Invalid dueDate: must be between 1800-01-01 and 2200-12-31' });
     }
-
-    const todoPriority = priority || 'Medium';
-    const todoCategory = category || 'General';
-    const formattedDueDate = dueDate && isValidDateRange(dueDate) ? dueDate : null;
-    const newTodo: any = { id: Date.now(), text, priority: todoPriority, category: todoCategory, completed: false, dueDate: formattedDueDate };
-
-    const userWeekKey = `${userId}_${weekStart}`;
-    if (!memoryStore.scheduleWeeks[userWeekKey]) {
-      memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      return res.status(400).json({ error: 'Todo text is required' });
     }
-    memoryStore.scheduleWeeks[userWeekKey].todos.push(newTodo);
+    if (priority !== undefined && !['High', 'Medium', 'Low'].includes(priority)) {
+      return res.status(400).json({ error: 'Invalid priority: must be High, Medium, or Low' });
+    }
+
+    const cleanText = text.trim().slice(0, 255);
+    const todoPriority = priority || 'Medium';
+    const todoCategory = (typeof category === 'string' && category.trim()) ? category.trim().slice(0, 50) : 'General';
+    const formattedDueDate = dueDate && isValidDateRange(dueDate) ? dueDate : null;
+    const newTodo: any = { id: Date.now(), text: cleanText, priority: todoPriority, category: todoCategory, completed: false, dueDate: formattedDueDate };
 
     try {
       // Ensure schedule_weeks row exists
@@ -112,18 +118,28 @@ router.post('/todo', async (req: AuthenticatedRequest, res) => {
         [userId, weekStart]
       );
       const weekId = weekRes.rows[0].id;
-      
+
+      const todoCountRes = await executeQuery('SELECT COUNT(*)::int AS count FROM todo_items WHERE week_id = $1', [weekId]);
+      if ((todoCountRes.rows[0]?.count ?? 0) >= MAX_TODOS_PER_WEEK) {
+        return res.status(400).json({ error: `Weekly todo limit reached (maximum ${MAX_TODOS_PER_WEEK} items per week).` });
+      }
+
       const insertRes = await executeQuery(
         'INSERT INTO todo_items (week_id, text, priority, category, is_completed, due_date) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, to_char(due_date, \'YYYY-MM-DD\') as "dueDate"',
-        [weekId, text, todoPriority, todoCategory, false, formattedDueDate]
+        [weekId, cleanText, todoPriority, todoCategory, false, formattedDueDate]
       );
       if (insertRes.rows[0]) {
         newTodo.id = insertRes.rows[0].id;
         newTodo.dueDate = insertRes.rows[0].dueDate || formattedDueDate;
       }
     } catch (e: any) {
-      if (process.env.NODE_ENV === 'production') throw e;
+      if (isProd) throw e;
       console.warn('PostgreSQL todo insert fallback to memory store');
+      const userWeekKey = `${userId}_${weekStart}`;
+      if (!memoryStore.scheduleWeeks[userWeekKey]) {
+        memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
+      }
+      memoryStore.scheduleWeeks[userWeekKey].todos.push(newTodo);
     }
 
     res.json({ message: 'Todo item added', todo: newTodo });
@@ -147,37 +163,41 @@ router.patch('/:id', async (req: AuthenticatedRequest, res) => {
       return res.status(400).json({ error: 'Invalid priority: must be High, Medium, or Low' });
     }
 
-    if (text !== undefined && typeof text === 'string' && text.trim().length === 0) {
+    if (text !== undefined && (typeof text !== 'string' || text.trim().length === 0)) {
       return res.status(400).json({ error: 'Task text cannot be empty' });
     }
 
     let updated = false;
 
-    // Update in-memory fallback store
-    Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
-      if (wKey.startsWith(`${userId}_`)) {
-        const item = (memoryStore.scheduleWeeks[wKey].todos || []).find((t: any) => String(t.id) === String(id));
-        if (item) {
-          if (completed !== undefined) item.completed = !!completed;
-          if (dueDate !== undefined) item.dueDate = (dueDate === '' || dueDate === null) ? null : dueDate;
-          if (text !== undefined) item.text = text.trim();
-          if (priority !== undefined) item.priority = priority;
-          if (category !== undefined) item.category = category.trim() || 'General';
-          updated = true;
+    // Update in-memory fallback store (non-production only - H2)
+    if (!isProd) {
+      Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
+        if (wKey.startsWith(`${userId}_`)) {
+          const item = (memoryStore.scheduleWeeks[wKey].todos || []).find((t: any) => String(t.id) === String(id));
+          if (item) {
+            if (completed !== undefined) item.completed = !!completed;
+            if (dueDate !== undefined) item.dueDate = (dueDate === '' || dueDate === null) ? null : dueDate;
+            if (text !== undefined) item.text = text.trim().slice(0, 255);
+            if (priority !== undefined) item.priority = priority;
+            if (category !== undefined) item.category = String(category).trim().slice(0, 50) || 'General';
+            updated = true;
+          }
         }
-      }
-    });
+      });
+    }
 
     const isUuid = isValidUuid(id);
     if (!isUuid) {
       let existsInMem = false;
-      Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
-        if (wKey.startsWith(`${userId}_`)) {
-          if ((memoryStore.scheduleWeeks[wKey].todos || []).some((t: any) => String(t.id) === String(id))) {
-            existsInMem = true;
+      if (!isProd) {
+        Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
+          if (wKey.startsWith(`${userId}_`)) {
+            if ((memoryStore.scheduleWeeks[wKey].todos || []).some((t: any) => String(t.id) === String(id))) {
+              existsInMem = true;
+            }
           }
-        }
-      });
+        });
+      }
       if (!existsInMem) {
         return res.status(400).json({ error: 'Invalid UUID format for todo id' });
       }
@@ -203,7 +223,7 @@ router.patch('/:id', async (req: AuthenticatedRequest, res) => {
         }
         if (text !== undefined) {
           fields.push(`text = $${paramIdx++}`);
-          values.push(text.trim());
+          values.push(text.trim().slice(0, 255));
         }
         if (priority !== undefined) {
           fields.push(`priority = $${paramIdx++}`);
@@ -211,7 +231,7 @@ router.patch('/:id', async (req: AuthenticatedRequest, res) => {
         }
         if (category !== undefined) {
           fields.push(`category = $${paramIdx++}`);
-          values.push(category.trim());
+          values.push(String(category).trim().slice(0, 50) || 'General');
         }
 
         if (fields.length > 0) {
@@ -265,15 +285,17 @@ router.delete('/:id', async (req: AuthenticatedRequest, res) => {
 
     let deleted = false;
 
-    Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
-      if (wKey.startsWith(`${userId}_`)) {
-        const prevLen = (memoryStore.scheduleWeeks[wKey].todos || []).length;
-        memoryStore.scheduleWeeks[wKey].todos = (memoryStore.scheduleWeeks[wKey].todos || []).filter((t: any) => String(t.id) !== String(id));
-        if (memoryStore.scheduleWeeks[wKey].todos.length < prevLen) {
-          deleted = true;
+    if (!isProd) {
+      Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
+        if (wKey.startsWith(`${userId}_`)) {
+          const prevLen = (memoryStore.scheduleWeeks[wKey].todos || []).length;
+          memoryStore.scheduleWeeks[wKey].todos = (memoryStore.scheduleWeeks[wKey].todos || []).filter((t: any) => String(t.id) !== String(id));
+          if (memoryStore.scheduleWeeks[wKey].todos.length < prevLen) {
+            deleted = true;
+          }
         }
-      }
-    });
+      });
+    }
 
     if (isValidUuid(id)) {
       try {
@@ -313,26 +335,88 @@ router.post('/notes', async (req: AuthenticatedRequest, res) => {
       return res.status(400).json({ error: 'Invalid date: weekStart must be between 1800-01-01 and 2200-12-31' });
     }
 
-    // Determine legacy weekly_notes string (primary journal sheet content or notes param)
-    const primarySheet = Array.isArray(noteSheets) ? noteSheets.find((s: any) => s.id === 'journal') : null;
-    const legacyNotes = primarySheet ? (primarySheet.content || '') : (notes || '');
+    // H1/H3: Validate & bound noteSheets array and total serialized payload size
+    let sanitizedSheets: any[] | null = null;
+    if (noteSheets !== undefined && noteSheets !== null) {
+      if (!Array.isArray(noteSheets)) {
+        return res.status(400).json({ error: 'noteSheets must be an array' });
+      }
+      if (noteSheets.length > MAX_NOTE_SHEETS_PER_WEEK) {
+        return res.status(400).json({ error: `Maximum ${MAX_NOTE_SHEETS_PER_WEEK} note sheets allowed per week` });
+      }
+      // Explicitly reject oversized sheets with 413 instead of silently truncating user notes
+      for (const s of noteSheets) {
+        const sheetTitle = (s && typeof s.title === 'string' && s.title.trim()) ? s.title.trim().slice(0, 60) : 'Untitled';
+        if (s && typeof s.content === 'string' && s.content.length > MAX_SHEET_CONTENT_CHARS) {
+          return res.status(413).json({
+            error: `Note sheet "${sheetTitle}" exceeds the ${MAX_SHEET_CONTENT_CHARS.toLocaleString()}-character limit. Please shorten it or split into a new sheet.`
+          });
+        }
+        const dailyMaps = [s?.dailyContent, s?.dailyEntries];
+        for (const dMap of dailyMaps) {
+          if (dMap && typeof dMap === 'object' && !Array.isArray(dMap)) {
+            for (const [dKey, dVal] of Object.entries(dMap)) {
+              if (typeof dVal === 'string' && dVal.length > MAX_SHEET_CONTENT_CHARS) {
+                return res.status(413).json({
+                  error: `Daily note (${dKey}) in "${sheetTitle}" exceeds the ${MAX_SHEET_CONTENT_CHARS.toLocaleString()}-character limit. Please shorten it or split into a new sheet.`
+                });
+              }
+            }
+          }
+        }
+      }
 
-    const userWeekKey = `${userId}_${weekStart}`;
-    if (!memoryStore.scheduleWeeks[userWeekKey]) {
-      memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '', noteSheets: [] };
+      sanitizedSheets = noteSheets.map((s: any, idx: number) => {
+        const rawId = (s && typeof s.id === 'string' && s.id.trim()) ? s.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : `sheet_${idx}`;
+        const rawTitle = (s && typeof s.title === 'string') ? s.title.trim().slice(0, 100) : 'Untitled';
+        const rawIcon = (s && typeof s.icon === 'string') ? s.icon.replace(/[<>"'&]/g, '').trim().slice(0, 10) : '📝';
+        const rawContent = (s && typeof s.content === 'string') ? s.content.slice(0, MAX_SHEET_CONTENT_CHARS) : '';
+        const cleaned: any = {
+          id: rawId || `sheet_${idx}`,
+          title: rawTitle || 'Untitled',
+          icon: rawIcon || '📝',
+          content: rawContent,
+          ...(s?.isDefault ? { isDefault: true } : {})
+        };
+        if (s && s.dailyContent && typeof s.dailyContent === 'object' && !Array.isArray(s.dailyContent)) {
+          const cleanDaily: Record<string, string> = {};
+          for (const [dKey, dVal] of Object.entries(s.dailyContent)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dKey) && typeof dVal === 'string') {
+              cleanDaily[dKey] = dVal.slice(0, MAX_SHEET_CONTENT_CHARS);
+            }
+          }
+          cleaned.dailyContent = cleanDaily;
+        }
+        if (s && s.dailyEntries && typeof s.dailyEntries === 'object' && !Array.isArray(s.dailyEntries)) {
+          const cleanEntries: Record<string, string> = {};
+          for (const [dKey, dVal] of Object.entries(s.dailyEntries)) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(dKey) && typeof dVal === 'string') {
+              cleanEntries[dKey] = dVal.slice(0, MAX_SHEET_CONTENT_CHARS);
+            }
+          }
+          cleaned.dailyEntries = cleanEntries;
+        }
+        return cleaned;
+      });
+
+      const serializedSize = Buffer.byteLength(JSON.stringify(sanitizedSheets), 'utf8');
+      if (serializedSize > MAX_NOTES_TOTAL_BYTES) {
+        return res.status(413).json({ error: `Note sheets payload exceeds maximum allowed size (${Math.round(MAX_NOTES_TOTAL_BYTES / 1024)}KB)` });
+      }
     }
-    memoryStore.scheduleWeeks[userWeekKey].notes = legacyNotes;
-    if (noteSheets) {
-      memoryStore.scheduleWeeks[userWeekKey].noteSheets = noteSheets;
-    }
+
+    // Determine legacy weekly_notes string (primary journal sheet content or notes param)
+    const primarySheet = sanitizedSheets ? sanitizedSheets.find((s: any) => s.id === 'journal') : null;
+    const rawLegacyNotes = primarySheet ? (primarySheet.content || '') : (typeof notes === 'string' ? notes : '');
+    const legacyNotes = rawLegacyNotes.slice(0, MAX_NOTES_TOTAL_BYTES);
 
     try {
-      if (noteSheets && Array.isArray(noteSheets)) {
+      if (sanitizedSheets) {
         await executeQuery(
           `INSERT INTO schedule_weeks (user_id, start_date, weekly_notes, note_sheets)
            VALUES ($1, $2, $3, $4::jsonb)
            ON CONFLICT (user_id, start_date) DO UPDATE SET weekly_notes = $3, note_sheets = $4::jsonb, updated_at = CURRENT_TIMESTAMP`,
-          [userId, weekStart, legacyNotes, JSON.stringify(noteSheets)]
+          [userId, weekStart, legacyNotes, JSON.stringify(sanitizedSheets)]
         );
       } else {
         await executeQuery(
@@ -343,11 +427,19 @@ router.post('/notes', async (req: AuthenticatedRequest, res) => {
         );
       }
     } catch (e: any) {
-      if (process.env.NODE_ENV === 'production') throw e;
+      if (isProd) throw e;
       console.warn('PostgreSQL notes update fallback to memory store');
+      const userWeekKey = `${userId}_${weekStart}`;
+      if (!memoryStore.scheduleWeeks[userWeekKey]) {
+        memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '', noteSheets: [] };
+      }
+      memoryStore.scheduleWeeks[userWeekKey].notes = legacyNotes;
+      if (sanitizedSheets) {
+        memoryStore.scheduleWeeks[userWeekKey].noteSheets = sanitizedSheets;
+      }
     }
 
-    res.json({ message: 'Notes updated successfully', noteSheets });
+    res.json({ message: 'Notes updated successfully', noteSheets: sanitizedSheets || noteSheets });
   } catch (err: any) {
     sendError(res, 500, err);
   }

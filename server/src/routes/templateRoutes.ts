@@ -7,6 +7,8 @@ import { authMiddleware, AuthenticatedRequest } from '../middleware/authMiddlewa
 import { sendError } from '../utils/errorHandler.js';
 
 const router = Router();
+const isProd = process.env.NODE_ENV === 'production';
+const MAX_TEMPLATES_PER_USER = parseInt(process.env.MAX_TEMPLATES_PER_USER || '30', 10);
 router.use(authMiddleware);
 
 export const DEFAULT_TEMPLATES = [
@@ -93,7 +95,8 @@ router.get('/', async (req: AuthenticatedRequest, res) => {
 
       return res.json({ templates: result.rows });
     } catch (dbErr: any) {
-      // Memory Store Fallback
+      if (isProd) throw dbErr;
+      // Memory Store Fallback (non-production only - H2)
       const userTemplates = memoryStore.dayTemplates[userId] || [];
       return res.json({ templates: userTemplates });
     }
@@ -125,6 +128,21 @@ router.post('/', async (req: AuthenticatedRequest, res) => {
     const defaultFlag = Boolean(isDefault);
 
     try {
+      // H1: Enforce per-user template cap on new template creation (updates to existing IDs allowed)
+      const existingCheck = await executeQuery(
+        `SELECT 1 FROM user_day_templates WHERE user_id = $1 AND id = $2`,
+        [userId, templateId]
+      );
+      if (existingCheck.rows.length === 0) {
+        const countRes = await executeQuery(
+          `SELECT COUNT(*)::int AS count FROM user_day_templates WHERE user_id = $1`,
+          [userId]
+        );
+        if ((countRes.rows[0]?.count ?? 0) >= MAX_TEMPLATES_PER_USER) {
+          return res.status(400).json({ error: `Day template limit reached (maximum ${MAX_TEMPLATES_PER_USER} templates per account).` });
+        }
+      }
+
       const result = await executeQuery(
         `INSERT INTO user_day_templates (id, user_id, name, description, slots, is_default, updated_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, CURRENT_TIMESTAMP)
@@ -141,17 +159,20 @@ router.post('/', async (req: AuthenticatedRequest, res) => {
 
       const template = result.rows[0];
 
-      // Update memory store if present
-      if (!memoryStore.dayTemplates[userId]) memoryStore.dayTemplates[userId] = [];
-      const memIdx = memoryStore.dayTemplates[userId].findIndex(t => t.id === templateId);
-      if (memIdx >= 0) {
-        memoryStore.dayTemplates[userId][memIdx] = template;
-      } else {
-        memoryStore.dayTemplates[userId].push(template);
+      // Update memory store in non-production only (H2)
+      if (!isProd) {
+        if (!memoryStore.dayTemplates[userId]) memoryStore.dayTemplates[userId] = [];
+        const memIdx = memoryStore.dayTemplates[userId].findIndex(t => t.id === templateId);
+        if (memIdx >= 0) {
+          memoryStore.dayTemplates[userId][memIdx] = template;
+        } else {
+          memoryStore.dayTemplates[userId].push(template);
+        }
       }
 
       return res.status(201).json({ message: 'Template saved successfully', template });
     } catch (dbErr: any) {
+      if (isProd) throw dbErr;
       // Memory Store fallback
       const template = {
         id: templateId,
@@ -218,13 +239,14 @@ router.put('/:id', async (req: AuthenticatedRequest, res) => {
       }
 
       const template = result.rows[0];
-      if (memoryStore.dayTemplates[userId]) {
+      if (!isProd && memoryStore.dayTemplates[userId]) {
         const memIdx = memoryStore.dayTemplates[userId].findIndex(t => t.id === id);
         if (memIdx >= 0) memoryStore.dayTemplates[userId][memIdx] = template;
       }
 
       return res.json({ message: 'Template updated successfully', template });
     } catch (dbErr: any) {
+      if (isProd) throw dbErr;
       // Memory Store fallback
       if (memoryStore.dayTemplates[userId]) {
         const memIdx = memoryStore.dayTemplates[userId].findIndex(t => t.id === id);
@@ -274,12 +296,13 @@ router.delete('/:id', async (req: AuthenticatedRequest, res) => {
         return res.status(404).json({ error: 'Template not found' });
       }
 
-      if (memoryStore.dayTemplates[userId]) {
+      if (!isProd && memoryStore.dayTemplates[userId]) {
         memoryStore.dayTemplates[userId] = memoryStore.dayTemplates[userId].filter(t => t.id !== id);
       }
 
       return res.json({ message: 'Template deleted successfully', id });
     } catch (dbErr: any) {
+      if (isProd) throw dbErr;
       if (memoryStore.dayTemplates[userId]) {
         const prevLen = memoryStore.dayTemplates[userId].length;
         memoryStore.dayTemplates[userId] = memoryStore.dayTemplates[userId].filter(t => t.id !== id);

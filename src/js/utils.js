@@ -63,3 +63,12 @@ export function isValidUuid(id) {
   if (!id || typeof id !== 'string') return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
 }
+
+/**
+ * Strictly validates a hex color string before interpolation into CSS style attributes (H3)
+ */
+export function sanitizeColor(color, fallback = '#64748b') {
+  if (typeof color !== 'string') return fallback;
+  const trimmed = color.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+}

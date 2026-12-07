@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
     avatar_url TEXT,
     token_version INT NOT NULL DEFAULT 1,
     is_disabled BOOLEAN NOT NULL DEFAULT false,
+    email_verified BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -108,9 +109,19 @@ CREATE TABLE IF NOT EXISTS user_categories (
     CONSTRAINT uq_user_category_name UNIQUE(user_id, name)
 );
 
+-- Revoked JWT Tokens (Server-side single-device logout denylist)
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    token_hash VARCHAR(64) PRIMARY KEY,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    revoked_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Production Indexes
 CREATE INDEX IF NOT EXISTS idx_pwd_reset_token ON password_reset_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_pwd_reset_user ON password_reset_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_pwd_reset_user_created ON password_reset_tokens(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens(expires_at);
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_habit_logs_user_week ON habit_logs (user_id, week_start);
 CREATE INDEX IF NOT EXISTS idx_todo_items_week_id ON todo_items (week_id);

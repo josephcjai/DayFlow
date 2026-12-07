@@ -18,10 +18,11 @@ const DB_USER = process.env.DB_USER || 'postgres';
 const DB_PASSWORD = process.env.DB_PASSWORD || 'postgres';
 const DB_POOL_MAX = parseInt(process.env.DB_POOL_MAX || '10', 10);
 
+const sslRejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false';
 const poolConfig: pg.PoolConfig = process.env.DATABASE_URL
   ? {
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DB_SSL === 'true' || isProd ? { rejectUnauthorized: false } : false,
+      ssl: process.env.DB_SSL === 'true' || isProd ? { rejectUnauthorized: sslRejectUnauthorized } : false,
       max: DB_POOL_MAX,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
@@ -32,7 +33,7 @@ const poolConfig: pg.PoolConfig = process.env.DATABASE_URL
       database: DB_NAME,
       user: DB_USER,
       password: DB_PASSWORD,
-      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: sslRejectUnauthorized } : false,
       max: DB_POOL_MAX,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
@@ -62,6 +63,7 @@ const MEMORY_DB: {
   habitLogs: Record<string, any[]>;
   todos: Record<string, any[]>;
   passwordResetTokens: any[];
+  revokedTokens: Set<string>;
   dayTemplates: Record<string, any[]>;
   categories: Record<string, any[]>;
 } = {
@@ -70,6 +72,7 @@ const MEMORY_DB: {
   habitLogs: {},
   todos: {},
   passwordResetTokens: [],
+  revokedTokens: new Set<string>(),
   dayTemplates: {},
   categories: {}
 };

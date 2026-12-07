@@ -9,7 +9,7 @@
  * - Specialized highlighters for: C#, WPF XAML, SQL, JavaScript, TypeScript, Python, JSON, CSS, Shell
  */
 
-import { escapeHtml } from './utils.js?v=2.10.4';
+import { escapeHtml } from './utils.js?v=2.10.5';
 
 /**
  * Syntax highlighter tokenizers for common developer languages
@@ -260,10 +260,13 @@ export function parseMarkdown(markdownText) {
   // Normalize line endings
   let text = markdownText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
+  // Non-colliding per-render placeholder salt (L2)
+  const salt = Math.random().toString(36).slice(2, 10);
+
   // Placeholder store for code blocks to prevent nested markdown parsing
   const codeBlocks = [];
   text = text.replace(/```([a-zA-Z0-9_#+-]*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
+    const placeholder = `@@DFCODE_${salt}_${codeBlocks.length}@@`;
     const highlighted = highlightCode(code, lang);
     const displayLang = lang.trim() || 'code';
     
@@ -285,7 +288,7 @@ export function parseMarkdown(markdownText) {
   // Placeholder store for inline code
   const inlineCodes = [];
   text = text.replace(/`([^`\n]+)`/g, (match, code) => {
-    const placeholder = `__INLINE_CODE_${inlineCodes.length}__`;
+    const placeholder = `@@DFINLINE_${salt}_${inlineCodes.length}@@`;
     inlineCodes.push(`<code class="inline-code">${escapeHtml(code)}</code>`);
     return placeholder;
   });
@@ -330,7 +333,7 @@ export function parseMarkdown(markdownText) {
     const trimmed = line.trim();
 
     // Check for code block placeholder
-    if (trimmed.startsWith('__CODE_BLOCK_') && trimmed.endsWith('__')) {
+    if (trimmed.startsWith(`@@DFCODE_${salt}_`) && trimmed.endsWith('@@')) {
       closeList();
       closeBlockquote();
       closeTable();
@@ -466,14 +469,14 @@ export function parseMarkdown(markdownText) {
 
   let html = output.join('\n');
 
-  // Restore Code Blocks
+  // Restore Code Blocks using function replacer to prevent '$' substitution corruption (L2)
   codeBlocks.forEach((block, idx) => {
-    html = html.replace(`__CODE_BLOCK_${idx}__`, block);
+    html = html.replace(`@@DFCODE_${salt}_${idx}@@`, () => block);
   });
 
   // Restore Inline Code
   inlineCodes.forEach((codeHtml, idx) => {
-    html = html.replace(`__INLINE_CODE_${idx}__`, codeHtml);
+    html = html.replace(`@@DFINLINE_${salt}_${idx}@@`, () => codeHtml);
   });
 
   return html;

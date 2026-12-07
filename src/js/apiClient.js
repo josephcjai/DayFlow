@@ -173,6 +173,21 @@ export const ApiClient = {
     return data;
   },
 
+  async logout(allDevices = false) {
+    if (isDemoMode()) return { message: 'Signed out' };
+    try {
+      const res = await fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ allDevices: Boolean(allDevices) }),
+        signal: AbortSignal.timeout(3000)
+      });
+      return res.ok ? await res.json().catch(() => ({})) : null;
+    } catch (e) {
+      return null;
+    }
+  },
+
   async checkHealth() {
     try {
       const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(1500) });
@@ -382,12 +397,24 @@ export const ApiClient = {
     const prev = notesSaveChains.get(key) || Promise.resolve();
     const current = prev.catch(() => {}).then(async () => {
       try {
+        // Avoid duplicating full journal text in both `notes` and `noteSheets` (saves 50% payload size)
+        const payload = Array.isArray(noteSheets) && noteSheets.length > 0
+          ? { weekStart, noteSheets }
+          : { weekStart, notes, noteSheets };
         const res = await fetch(`${API_BASE}/todos/notes`, {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify({ weekStart, notes, noteSheets })
+          body: JSON.stringify(payload)
         });
         if (checkUnauthorized(res)) return false;
+        if (res.status === 413) {
+          const errData = await res.json().catch(() => ({}));
+          const errMsg = errData.error || 'Notes exceed maximum allowed size (50,000 chars per sheet / 150 KB per week).';
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('dayflow:notes-too-large', { detail: { message: errMsg } }));
+          }
+          return false;
+        }
         return res.ok;
       } catch (e) {
         console.log('Saved notes offline');

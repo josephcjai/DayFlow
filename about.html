@@ -10,22 +10,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/css/styles.css?v=2.10.4">
+  <link rel="stylesheet" href="src/css/styles.css?v=2.10.5">
 
-  <!-- Immediate Theme Guard to prevent dark/light flash -->
-  <script>
-    (function() {
-      try {
-        var rawSettings = localStorage.getItem('dayflow_user_settings');
-        if (rawSettings) {
-          var s = JSON.parse(rawSettings);
-          if (s && s.themeMode) {
-            document.documentElement.setAttribute('data-theme', s.themeMode);
-          }
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <!-- Immediate Theme Guard (externalized for strict CSP) -->
+  <script src="src/js/prepaint.js?v=2.10.5"></script>
 
   <style>
     .legal-page-body {
@@ -519,46 +507,6 @@
     </footer>
   </div>
 
-  <script>
-    (function() {
-      function switchLegalTab(tab) {
-        document.querySelectorAll('.legal-tab-section').forEach(function(sec) {
-          sec.style.display = (sec.id === 'legalSection' + tab) ? 'block' : 'none';
-        });
-        document.querySelectorAll('.legal-tab-nav-btn').forEach(function(btn) {
-          btn.classList.toggle('active', btn.dataset.tab === tab);
-        });
-        window.scrollTo({ top: 0, behavior: 'instant' });
-        var subEl = document.getElementById('legalPageBrandSub');
-        if (subEl) {
-          if (tab === 'About') subEl.textContent = 'About Us';
-          if (tab === 'Terms') subEl.textContent = 'Terms & Conditions';
-          if (tab === 'Privacy') subEl.textContent = 'Privacy Policy';
-        }
-        var urls = { About: '/about.html', Terms: '/terms.html', Privacy: '/privacy.html' };
-        if (urls[tab] && window.history && window.history.replaceState) {
-          window.history.replaceState(null, '', urls[tab]);
-        }
-        var titles = { About: 'About Us — DayFlow', Terms: 'Terms & Conditions — DayFlow', Privacy: 'Privacy Policy — DayFlow' };
-        if (titles[tab]) document.title = titles[tab];
-      }
-
-      document.querySelectorAll('.legal-tab-nav-btn').forEach(function(btn) {
-        btn.addEventListener('click', function(e) {
-          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-          e.preventDefault();
-          switchLegalTab(btn.dataset.tab);
-        });
-      });
-
-      // Handle hash change if someone uses #terms or #privacy
-      if (window.location.hash) {
-        var h = window.location.hash.toLowerCase().replace('#', '');
-        if (h === 'terms') switchLegalTab('Terms');
-        if (h === 'privacy') switchLegalTab('Privacy');
-        if (h === 'about') switchLegalTab('About');
-      }
-    })();
-  </script>
+  <script src="src/js/legalTabs.js?v=2.10.5" defer></script>
 </body>
 </html>

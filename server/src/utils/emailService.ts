@@ -12,6 +12,34 @@ interface SendEmailParams {
 }
 
 export class EmailService {
+  // Global outbound email circuit breaker (C1: prevents Brevo quota exhaustion under distributed attack)
+  private static hourWindow = { count: 0, resetTime: Date.now() + 60 * 60 * 1000 };
+  private static dayWindow = { count: 0, resetTime: Date.now() + 24 * 60 * 60 * 1000 };
+
+  private static checkGlobalEmailQuota(): { allowed: boolean; reason?: string } {
+    const now = Date.now();
+    const maxPerHour = parseInt(process.env.EMAIL_MAX_PER_HOUR || '60', 10);
+    const maxPerDay = parseInt(process.env.EMAIL_MAX_PER_DAY || '250', 10);
+
+    if (now > this.hourWindow.resetTime) {
+      this.hourWindow = { count: 0, resetTime: now + 60 * 60 * 1000 };
+    }
+    if (now > this.dayWindow.resetTime) {
+      this.dayWindow = { count: 0, resetTime: now + 24 * 60 * 60 * 1000 };
+    }
+
+    if (this.hourWindow.count >= maxPerHour) {
+      return { allowed: false, reason: `Hourly outbound email cap (${maxPerHour}) reached` };
+    }
+    if (this.dayWindow.count >= maxPerDay) {
+      return { allowed: false, reason: `Daily outbound email cap (${maxPerDay}) reached` };
+    }
+
+    this.hourWindow.count += 1;
+    this.dayWindow.count += 1;
+    return { allowed: true };
+  }
+
   private static getApiKey(): string {
     return process.env.BREVO_API_KEY || '';
   }
@@ -58,6 +86,12 @@ export class EmailService {
       return { success: true, messageId: 'simulated_' + Date.now() };
     }
 
+    const quota = this.checkGlobalEmailQuota();
+    if (!quota.allowed) {
+      console.error(`🚨 [EmailService] Global outbound email circuit breaker tripped: ${quota.reason}`);
+      return { success: false, error: 'Outbound email quota temporarily reached. Please try again later.' };
+    }
+
     try {
       const response = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
@@ -66,6 +100,7 @@ export class EmailService {
           'api-key': apiKey,
           'content-type': 'application/json'
         },
+        signal: AbortSignal.timeout(10000),
         body: JSON.stringify({
           sender,
           to: params.to,

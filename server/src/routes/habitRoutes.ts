@@ -10,6 +10,8 @@ import { isValidUuid } from '../utils/uuidValidation.js';
 import { sendError } from '../utils/errorHandler.js';
 
 const router = Router();
+const isProd = process.env.NODE_ENV === 'production';
+const MAX_HABITS_PER_WEEK = parseInt(process.env.MAX_HABITS_PER_WEEK || '500', 10);
 
 // Enforce authMiddleware on all habit routes
 router.use(authMiddleware);
@@ -54,7 +56,14 @@ router.post('/log', async (req: AuthenticatedRequest, res) => {
       return res.status(400).json({ error: 'Invalid date: weekStart must be between 1800-01-01 and 2200-12-31' });
     }
 
-    if (logTime && /^\d{4}-\d{2}-\d{2}/.test(logTime)) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Habit name is required' });
+    }
+    const cleanName = name.trim().slice(0, 255);
+    const cleanNotes = typeof notes === 'string' ? notes.slice(0, 1000) : '';
+    const parsedPts = (pts !== undefined && !isNaN(parseInt(pts, 10))) ? Math.min(10000, Math.max(-1000, parseInt(pts, 10))) : 5;
+
+    if (logTime && typeof logTime === 'string' && /^\d{4}-\d{2}-\d{2}/.test(logTime)) {
       const logDate = logTime.slice(0, 10);
       if (!isValidDateRange(logDate)) {
         return res.status(400).json({ error: 'Invalid log date: must be between 1800-01-01 and 2200-12-31' });
@@ -62,33 +71,43 @@ router.post('/log', async (req: AuthenticatedRequest, res) => {
     }
 
     const now = new Date();
-    const timeStr = logTime || `${weekStart} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const rawTimeStr = (typeof logTime === 'string' && logTime.trim())
+      ? logTime.trim()
+      : `${weekStart} ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const timeStr = rawTimeStr.slice(0, 20);
 
-    const newLog = {
+    const newLog: any = {
       id: Date.now(),
-      name,
-      pts: pts || 5,
+      name: cleanName,
+      pts: parsedPts,
       time: timeStr,
-      notes: notes || ''
+      notes: cleanNotes
     };
 
-    const userWeekKey = `${userId}_${weekStart}`;
-    if (!memoryStore.scheduleWeeks[userWeekKey]) {
-      memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
-    }
-    memoryStore.scheduleWeeks[userWeekKey].habits.push(newLog);
-
     try {
+      const countRes = await executeQuery(
+        'SELECT COUNT(*)::int AS count FROM habit_logs WHERE user_id = $1 AND week_start = $2::date',
+        [userId, weekStart]
+      );
+      if ((countRes.rows[0]?.count ?? 0) >= MAX_HABITS_PER_WEEK) {
+        return res.status(400).json({ error: `Weekly habit log limit reached (maximum ${MAX_HABITS_PER_WEEK} entries per week).` });
+      }
+
       const insertRes = await executeQuery(
         'INSERT INTO habit_logs (user_id, week_start, habit_name, pts, log_time, notes) VALUES ($1, $2::date, $3, $4, $5, $6) RETURNING id',
-        [userId, weekStart, name, newLog.pts, timeStr, notes || '']
+        [userId, weekStart, cleanName, newLog.pts, timeStr, cleanNotes]
       );
       if (insertRes.rows[0]) {
         newLog.id = insertRes.rows[0].id;
       }
     } catch (e: any) {
-      if (process.env.NODE_ENV === 'production') throw e;
+      if (isProd) throw e;
       console.warn('PostgreSQL habit insert fallback to memory store');
+      const userWeekKey = `${userId}_${weekStart}`;
+      if (!memoryStore.scheduleWeeks[userWeekKey]) {
+        memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
+      }
+      memoryStore.scheduleWeeks[userWeekKey].habits.push(newLog);
     }
 
     res.json({ message: 'Habit logged successfully', habit: newLog });
@@ -106,15 +125,17 @@ router.delete('/:id', async (req: AuthenticatedRequest, res) => {
 
     let deleted = false;
 
-    Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
-      if (wKey.startsWith(`${userId}_`)) {
-        const prevLen = (memoryStore.scheduleWeeks[wKey].habits || []).length;
-        memoryStore.scheduleWeeks[wKey].habits = (memoryStore.scheduleWeeks[wKey].habits || []).filter((h: any) => h.id !== logId && String(h.id) !== String(id));
-        if (memoryStore.scheduleWeeks[wKey].habits.length < prevLen) {
-          deleted = true;
+    if (!isProd) {
+      Object.keys(memoryStore.scheduleWeeks).forEach(wKey => {
+        if (wKey.startsWith(`${userId}_`)) {
+          const prevLen = (memoryStore.scheduleWeeks[wKey].habits || []).length;
+          memoryStore.scheduleWeeks[wKey].habits = (memoryStore.scheduleWeeks[wKey].habits || []).filter((h: any) => h.id !== logId && String(h.id) !== String(id));
+          if (memoryStore.scheduleWeeks[wKey].habits.length < prevLen) {
+            deleted = true;
+          }
         }
-      }
-    });
+      });
+    }
 
     if (isValidUuid(id)) {
       try {

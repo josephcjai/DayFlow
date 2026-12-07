@@ -14,12 +14,13 @@ import habitRoutes from './routes/habitRoutes.js';
 import todoRoutes from './routes/todoRoutes.js';
 import templateRoutes from './routes/templateRoutes.js';
 import categoryRoutes from './routes/categoryRoutes.js';
-import { authRateLimiter } from './middleware/rateLimiter.js';
+import { generalApiRateLimiter } from './middleware/rateLimiter.js';
 import { openApiDocument } from './swagger.js';
 import { pool } from './db/db.js';
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = parseInt(process.env.PORT || '5000', 10);
+const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0');
 const isProd = process.env.NODE_ENV === 'production';
 
 // Finding 14: Require APP_URL in production (fail fast)
@@ -35,17 +36,20 @@ const ALLOWED_ORIGINS: any = process.env.ALLOWED_ORIGINS
 // Trust reverse proxy (e.g. Nginx, Cloudflare, container gateway) for correct client IP & protocol
 app.set('trust proxy', 1);
 
-// HTTP Security Headers via Helmet
+// HTTP Security Headers via Helmet (H3: strict scriptSrc without unsafe-inline)
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://accounts.google.com"],
+      scriptSrc: ["'self'", "https://accounts.google.com"],
       connectSrc: ["'self'", "https://accounts.google.com"],
       frameSrc: ["'self'", "https://accounts.google.com"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
       fontSrc: ["'self'", "https://fonts.gstatic.com"],
       imgSrc: ["'self'", "data:", "https:"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'self'"]
     }
   },
   crossOriginEmbedderPolicy: false, // Required for Google Identity Services
@@ -96,18 +100,43 @@ app.get(['/', '/api'], (req, res) => {
   });
 });
 
-// API Routes
-app.use('/api/auth', authRateLimiter, authRoutes);
-app.use('/api/schedule', scheduleRoutes);
-app.use('/api/habits', habitRoutes);
-app.use('/api/todos', todoRoutes);
-app.use('/api/templates', templateRoutes);
-app.use('/api/categories', categoryRoutes);
+// API Routes (auth routes apply dedicated per-endpoint rate limiters internally; data routes apply general read/write limiters)
+app.use('/api/auth', authRoutes);
+app.use('/api/schedule', generalApiRateLimiter, scheduleRoutes);
+app.use('/api/habits', generalApiRateLimiter, habitRoutes);
+app.use('/api/todos', generalApiRateLimiter, todoRoutes);
+app.use('/api/templates', generalApiRateLimiter, templateRoutes);
+app.use('/api/categories', generalApiRateLimiter, categoryRoutes);
 
-// Health & Database Readiness Check Endpoint (Finding 37)
+// Health & Database Readiness Check Endpoint (Finding 37 + M3 short-TTL DB probe cache to prevent unauthenticated DB floods)
+let healthCache: { ok: boolean; checkedAt: number; error?: string } | null = null;
+const HEALTH_CACHE_TTL_MS = 3000;
+
 app.get('/api/health', async (_req, res) => {
+  const now = Date.now();
+  if (healthCache && (now - healthCache.checkedAt) < HEALTH_CACHE_TTL_MS) {
+    if (healthCache.ok) {
+      return res.json({
+        status: 'online',
+        database: 'connected',
+        service: 'DayFlow API Server',
+        version: APP_VERSION,
+        timestamp: new Date()
+      });
+    }
+    return res.status(503).json({
+      status: 'degraded',
+      database: 'disconnected',
+      service: 'DayFlow API Server',
+      version: APP_VERSION,
+      error: isProd ? 'Database connection unavailable' : healthCache.error,
+      timestamp: new Date()
+    });
+  }
+
   try {
     await pool.query('SELECT 1');
+    healthCache = { ok: true, checkedAt: now };
     res.json({
       status: 'online',
       database: 'connected',
@@ -116,6 +145,7 @@ app.get('/api/health', async (_req, res) => {
       timestamp: new Date()
     });
   } catch (err: any) {
+    healthCache = { ok: false, checkedAt: now, error: err.message };
     console.error('Database Health Check Failed:', err.message);
     res.status(503).json({
       status: 'degraded',
@@ -135,6 +165,11 @@ app.use('/api', (req, res) => {
 
 // Global Error Handling Middleware
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  if (err && (err.status === 413 || err.type === 'entity.too.large')) {
+    return res.status(413).json({
+      error: 'Request payload is too large (maximum 200 KB per request; notes are limited to 50,000 chars per sheet / 150 KB per week).'
+    });
+  }
   console.error('Unhandled Server Error:', err);
   res.status(err.status || 500).json({
     error: isProd ? 'Internal server error' : (err.message || 'Unknown server error')
@@ -142,7 +177,7 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 // Start Express Listener
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`🚀 DayFlow Express REST API running on http://localhost:${PORT}`);
   if (!isProd) {
     console.log(`📚 Interactive Swagger API Documentation available at http://localhost:${PORT}/docs`);

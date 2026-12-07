@@ -11,26 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="src/css/styles.css?v=2.10.4"> 
-  <!-- Immediate Pre-Paint State & Theme Guard to prevent FOUC / Session flicker -->
-  <script>
-    (function() {
-      try {
-        var token = localStorage.getItem('dayflow_token');
-        var user = localStorage.getItem('dayflow_user');
-        if (token && user) {
-          document.documentElement.classList.add('user-authenticated');
-        }
-        var rawSettings = localStorage.getItem('dayflow_user_settings');
-        if (rawSettings) {
-          var s = JSON.parse(rawSettings);
-          if (s && s.themeMode) {
-            document.documentElement.setAttribute('data-theme', s.themeMode);
-          }
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <link rel="stylesheet" href="src/css/styles.css?v=2.10.5"> 
+  <!-- Immediate Pre-Paint State & Theme Guard (externalized for strict CSP without unsafe-inline) -->
+  <script src="src/js/prepaint.js?v=2.10.5"></script>
   <style>
     /* Instant CSS state guard before JS modules execute */
     html.user-authenticated #loginScreen {
@@ -2267,6 +2250,6 @@
     </div>
   </div>
 
-  <script type="module" src="src/js/app.js?v=2.10.4"></script>
+  <script type="module" src="src/js/app.js?v=2.10.5"></script>
 </body>
 </html>

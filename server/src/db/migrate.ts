@@ -11,10 +11,11 @@ dotenv.config();
 const { Pool } = pg;
 
 const isProd = process.env.NODE_ENV === 'production';
+const sslRejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false';
 const poolConfig: pg.PoolConfig = process.env.DATABASE_URL
   ? {
       connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DB_SSL === 'true' || isProd ? { rejectUnauthorized: false } : false
+      ssl: process.env.DB_SSL === 'true' || isProd ? { rejectUnauthorized: sslRejectUnauthorized } : false
     }
   : {
       host: process.env.DB_HOST || 'localhost',
@@ -22,7 +23,7 @@ const poolConfig: pg.PoolConfig = process.env.DATABASE_URL
       database: process.env.DB_NAME || 'dayflow_db',
       user: process.env.DB_USER || 'postgres',
       password: process.env.DB_PASSWORD || 'postgres',
-      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false
+      ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: sslRejectUnauthorized } : false
     };
 
 const pool = new Pool(poolConfig);
@@ -48,6 +49,7 @@ export async function runMigrations() {
         avatar_url TEXT,
         token_version INT NOT NULL DEFAULT 1,
         is_disabled BOOLEAN NOT NULL DEFAULT false,
+        email_verified BOOLEAN NOT NULL DEFAULT false,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
 
@@ -109,6 +111,13 @@ export async function runMigrations() {
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
 
+      CREATE TABLE IF NOT EXISTS revoked_tokens (
+        token_hash VARCHAR(64) PRIMARY KEY,
+        user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+        expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+        revoked_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+
       CREATE TABLE IF NOT EXISTS user_day_templates (
         id VARCHAR(64) NOT NULL,
         user_id UUID REFERENCES users(id) ON DELETE CASCADE,
@@ -168,6 +177,8 @@ export async function runMigrations() {
     await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;");
     await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INT NOT NULL DEFAULT 1;");
     await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_disabled BOOLEAN NOT NULL DEFAULT false;");
+    await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT false;");
+    await client.query("UPDATE users SET email_verified = true WHERE google_id IS NOT NULL AND email_verified = false;");
     await client.query("ALTER TABLE schedule_slots ADD COLUMN IF NOT EXISTS is_productive BOOLEAN;");
 
     // 4. Date validation constraints
@@ -195,6 +206,8 @@ export async function runMigrations() {
       CREATE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
       CREATE INDEX IF NOT EXISTS idx_pwd_reset_token ON password_reset_tokens (token_hash);
       CREATE INDEX IF NOT EXISTS idx_pwd_reset_user ON password_reset_tokens (user_id);
+      CREATE INDEX IF NOT EXISTS idx_pwd_reset_user_created ON password_reset_tokens (user_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens (expires_at);
       CREATE INDEX IF NOT EXISTS idx_user_day_templates_user ON user_day_templates (user_id);
       CREATE INDEX IF NOT EXISTS idx_user_categories_user ON user_categories (user_id);
     `);

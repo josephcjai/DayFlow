@@ -1,38 +1,61 @@
 /**
- * Authentication Routes (Register, Login, & User Profile)
+ * Authentication Routes (Register, Login, Google OAuth, Logout, Password Management & Account Deletion)
  */
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
-import { memoryStore, executeQuery } from '../db/db.js';
+import { memoryStore, executeQuery, pool } from '../db/db.js';
 import { authMiddleware, AuthenticatedRequest } from '../middleware/authMiddleware.js';
+import {
+  loginRateLimiter,
+  registerRateLimiter,
+  forgotPasswordRateLimiter,
+  resetPasswordRateLimiter,
+  sensitiveAccountRateLimiter,
+  authReadRateLimiter,
+  getAccountLockoutRemainingSeconds,
+  recordFailedLoginAttempt,
+  clearFailedLoginAttempts
+} from '../middleware/rateLimiter.js';
 import { sendError } from '../utils/errorHandler.js';
 import { EmailService } from '../utils/emailService.js';
+import { JWT_SECRET, hashTokenForRevocation } from '../utils/jwtConfig.js';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'dayflow_local_secret_key_2026';
+const isProd = process.env.NODE_ENV === 'production';
 
 // Finding 26: Pre-computed dummy bcrypt hash (10 rounds) to equalize login timing for non-existent users
 const DUMMY_BCRYPT_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  throw new Error('FATAL: JWT_SECRET environment variable must be set in production!');
+// Basic RFC-practical email syntax guard (M4)
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Per-email password reset throttling limits (C1)
+const RESET_BURST_MAX_15M = parseInt(process.env.RESET_EMAIL_MAX_15M || '2', 10);
+const RESET_DAILY_MAX_24H = parseInt(process.env.RESET_EMAIL_MAX_24H || '5', 10);
+
+function signAuthToken(userId: string, email: string, tokenVersion: number): string {
+  return jwt.sign(
+    { userId, email, tokenVersion, jti: crypto.randomUUID() },
+    JWT_SECRET,
+    { expiresIn: '30d' }
+  );
 }
 
 // Get Public Auth Configuration (e.g. Google Client ID)
-router.get('/config', (_req, res) => {
+router.get('/config', authReadRateLimiter, (_req, res) => {
   res.json({
     googleClientId: process.env.GOOGLE_CLIENT_ID || ''
   });
 });
 
 // Google One-Tap / Identity Services Login & Registration
-router.post('/google', async (req, res) => {
+router.post('/google', loginRateLimiter, async (req, res) => {
   try {
     const { credential } = req.body;
-    if (!credential) {
+    if (!credential || typeof credential !== 'string') {
       return res.status(400).json({ error: 'Google credential token is required' });
     }
 
@@ -52,9 +75,14 @@ router.post('/google', async (req, res) => {
       return res.status(401).json({ error: 'Unable to verify Google credential token.' });
     }
 
+    // C3: Require Google to attest that the email address is verified
+    if (payload.email_verified !== true) {
+      return res.status(401).json({ error: 'Google account email address is not verified.' });
+    }
+
     const googleId = payload.sub;
     const cleanEmail = payload.email.trim().toLowerCase();
-    const displayName = payload.name || payload.email.split('@')[0] || 'DayFlow User';
+    const displayName = (payload.name || payload.email.split('@')[0] || 'DayFlow User').slice(0, 100);
     const avatarUrl = payload.picture || null;
 
     // Check existing user by google_id or email
@@ -65,32 +93,61 @@ router.post('/google', async (req, res) => {
       if (user.is_disabled) {
         return res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
       }
-      // If user existed, link google_id or avatar if missing
-      if (!user.google_id || !user.avatar_url) {
-        await executeQuery(
-          'UPDATE users SET google_id = COALESCE(google_id, $1), avatar_url = COALESCE(avatar_url, $2), display_name = COALESCE(display_name, $3) WHERE id = $4',
+
+      // C3: Anti-Pre-Hijacking Guard
+      // If an unverified password account was pre-registered with this email before the real Google owner
+      // ever signed in, neutralize the unverified password and revoke any pre-existing sessions/reset tokens.
+      const isUnverifiedPreRegistration = !user.google_id && user.email_verified === false;
+      if (isUnverifiedPreRegistration) {
+        const takeoverRes = await executeQuery(
+          `UPDATE users
+           SET google_id = $1,
+               avatar_url = COALESCE(avatar_url, $2),
+               display_name = COALESCE(display_name, $3),
+               password_hash = NULL,
+               email_verified = true,
+               token_version = COALESCE(token_version, 1) + 1
+           WHERE id = $4
+           RETURNING *`,
           [googleId, avatarUrl, displayName, user.id]
         );
+        await executeQuery('UPDATE password_reset_tokens SET used = TRUE WHERE user_id = $1 AND used = FALSE', [user.id]);
+        if (takeoverRes.rows[0]) {
+          user = takeoverRes.rows[0];
+        }
+      } else if (!user.google_id || !user.avatar_url || !user.email_verified) {
+        // Legitimate verified account (or already Google-linked): preserve hybrid password & link Google cleanly
+        const linkRes = await executeQuery(
+          `UPDATE users
+           SET google_id = COALESCE(google_id, $1),
+               avatar_url = COALESCE(avatar_url, $2),
+               display_name = COALESCE(display_name, $3),
+               email_verified = true
+           WHERE id = $4
+           RETURNING *`,
+          [googleId, avatarUrl, displayName, user.id]
+        );
+        if (linkRes.rows[0]) {
+          user = linkRes.rows[0];
+        }
       }
     } else {
-      // Create new user without password_hash
+      // Create new verified Google user without password_hash
       const insertResult = await executeQuery(
-        'INSERT INTO users (email, display_name, google_id, avatar_url) VALUES ($1, $2, $3, $4) RETURNING id, email, display_name, avatar_url',
+        'INSERT INTO users (email, display_name, google_id, avatar_url, email_verified) VALUES ($1, $2, $3, $4, true) RETURNING id, email, display_name, avatar_url, token_version, password_hash, email_verified',
         [cleanEmail, displayName, googleId, avatarUrl]
       );
       user = insertResult.rows[0];
 
-      if (!user) {
-        user = { id: `usr_${Date.now()}`, email: cleanEmail, displayName, googleId, avatarUrl };
+      if (!user && !isProd) {
+        user = { id: `usr_${Date.now()}`, email: cleanEmail, displayName, googleId, avatarUrl, email_verified: true, token_version: 1 };
         memoryStore.users.push(user);
       }
     }
 
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, tokenVersion: user.token_version ?? user.tokenVersion ?? 1 },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    );
+    clearFailedLoginAttempts(cleanEmail);
+
+    const token = signAuthToken(user.id, user.email, user.token_version ?? user.tokenVersion ?? 1);
     res.json({
       message: 'Google authentication successful',
       token,
@@ -109,7 +166,7 @@ router.post('/google', async (req, res) => {
 });
 
 // Register New User
-router.post('/register', async (req, res) => {
+router.post('/register', registerRateLimiter, async (req, res) => {
   try {
     const { email, password, displayName } = req.body;
     if (!email || !password) {
@@ -123,6 +180,12 @@ router.post('/register', async (req, res) => {
     // Finding 27: Email length validation (max 255 chars for database column)
     if (email.length > 255) {
       return res.status(400).json({ error: 'Email address cannot exceed 255 characters' });
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    // M4: Validate basic email format
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
     }
 
     // Finding 23: displayName validation (string check and 100-char max cap)
@@ -148,32 +211,27 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ error: 'Password cannot exceed 72 bytes' });
     }
 
-    const cleanEmail = email.trim().toLowerCase();
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
 
     // Check existing user in PostgreSQL
-    const existing = await executeQuery('SELECT * FROM users WHERE LOWER(email) = $1', [cleanEmail]);
+    const existing = await executeQuery('SELECT id FROM users WHERE LOWER(email) = $1', [cleanEmail]);
     if (existing.rows.length > 0) {
       return res.status(400).json({ error: 'An account with this email already exists. Please sign in.' });
     }
 
     const result = await executeQuery(
-      'INSERT INTO users (email, password_hash, display_name) VALUES ($1, $2, $3) RETURNING id, email, display_name, token_version',
-      [cleanEmail, passwordHash, displayName || 'DayFlow User']
+      'INSERT INTO users (email, password_hash, display_name, email_verified) VALUES ($1, $2, $3, false) RETURNING id, email, display_name, token_version',
+      [cleanEmail, passwordHash, (displayName && displayName.trim()) || 'DayFlow User']
     );
 
     let user = result.rows[0];
-    if (!user) {
-      user = { id: `usr_${Date.now()}`, email: cleanEmail, displayName: displayName || 'DayFlow User', token_version: 1 };
+    if (!user && !isProd) {
+      user = { id: `usr_${Date.now()}`, email: cleanEmail, displayName: (displayName && displayName.trim()) || 'DayFlow User', token_version: 1, email_verified: false };
       memoryStore.users.push({ ...user, passwordHash });
     }
 
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, tokenVersion: user.token_version ?? 1 },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    );
+    const token = signAuthToken(user.id, user.email, user.token_version ?? 1);
     res.json({
       message: 'Registration successful',
       token,
@@ -190,7 +248,7 @@ router.post('/register', async (req, res) => {
 });
 
 // Login User
-router.post('/login', async (req, res) => {
+router.post('/login', loginRateLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) {
@@ -201,6 +259,19 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password must be valid strings' });
     }
 
+    const cleanEmail = email.trim().toLowerCase();
+
+    // H4: Per-account failed-login lockout (defeats multi-IP distributed credential stuffing)
+    const lockoutSec = getAccountLockoutRemainingSeconds(cleanEmail);
+    if (lockoutSec > 0) {
+      res.setHeader('Retry-After', String(lockoutSec));
+      const mins = Math.max(1, Math.ceil(lockoutSec / 60));
+      return res.status(429).json({
+        error: `Too many failed sign-in attempts for this account. Please try again in ${mins} minute${mins === 1 ? '' : 's'}.`,
+        retryAfterSeconds: lockoutSec
+      });
+    }
+
     // Finding 25: For login, truncate password to 72 bytes (matching bcrypt's historical behavior)
     // so legacy accounts registered with >72-byte passwords prior to the limit can still sign in.
     let passwordToCompare = password;
@@ -208,11 +279,10 @@ router.post('/login', async (req, res) => {
       passwordToCompare = Buffer.from(password, 'utf8').subarray(0, 72).toString('utf8');
     }
 
-    const cleanEmail = email.trim().toLowerCase();
     const result = await executeQuery('SELECT * FROM users WHERE LOWER(email) = $1', [cleanEmail]);
     let user = result.rows[0];
 
-    if (!user) {
+    if (!user && !isProd) {
       const memUser = memoryStore.users.find(u => u.email.toLowerCase() === cleanEmail);
       if (memUser) {
         user = memUser;
@@ -224,6 +294,7 @@ router.post('/login', async (req, res) => {
     if (!user || !passwordHash) {
       // Finding 26: Always run bcrypt compare against dummy hash to prevent user enumeration via response timing
       await bcrypt.compare(passwordToCompare, DUMMY_BCRYPT_HASH);
+      recordFailedLoginAttempt(cleanEmail);
       if (user && !passwordHash) {
         return res.status(401).json({ error: 'This account was created with Google Sign-In. Please continue with Google.' });
       }
@@ -232,6 +303,7 @@ router.post('/login', async (req, res) => {
 
     const isMatch = await bcrypt.compare(passwordToCompare, passwordHash);
     if (!isMatch) {
+      recordFailedLoginAttempt(cleanEmail);
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
@@ -241,11 +313,9 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ error: 'This account has been suspended. Please contact support.' });
     }
 
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, tokenVersion: user.token_version ?? user.tokenVersion ?? 1 },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    );
+    clearFailedLoginAttempts(cleanEmail);
+
+    const token = signAuthToken(user.id, user.email, user.token_version ?? user.tokenVersion ?? 1);
     res.json({
       token,
       user: {
@@ -260,12 +330,61 @@ router.post('/login', async (req, res) => {
   }
 });
 
+// Logout (M2: Server-side JWT revocation — single-device denylist OR global all-devices revocation)
+router.post('/logout', authReadRateLimiter, authMiddleware, async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.userId;
+    const rawToken = req.rawToken;
+    const { allDevices } = req.body || {};
+
+    if (!userId || !rawToken) {
+      return res.status(401).json({ error: 'Unauthorized access.' });
+    }
+
+    if (allDevices === true) {
+      await executeQuery(
+        'UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = $1',
+        [userId]
+      );
+      if (!isProd) {
+        const memUser = memoryStore.users.find(u => u.id === userId);
+        if (memUser) memUser.token_version = (memUser.token_version || 1) + 1;
+      }
+      return res.json({ message: 'Signed out from all devices successfully.' });
+    }
+
+    const tokenHash = hashTokenForRevocation(rawToken);
+    const expiresAt = req.tokenExp ? new Date(req.tokenExp * 1000) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+    try {
+      await executeQuery(
+        `INSERT INTO revoked_tokens (token_hash, user_id, expires_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (token_hash) DO NOTHING`,
+        [tokenHash, userId, expiresAt]
+      );
+      // Opportunistically prune already-expired denylist entries
+      executeQuery('DELETE FROM revoked_tokens WHERE expires_at < NOW()').catch(() => {});
+    } catch (e: any) {
+      if (isProd) throw e;
+    }
+
+    if (!isProd && memoryStore.revokedTokens) {
+      memoryStore.revokedTokens.add(tokenHash);
+    }
+
+    res.json({ message: 'Signed out successfully.' });
+  } catch (err: any) {
+    sendError(res, 500, err);
+  }
+});
+
 // Get Current User Profile
-router.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => {
+router.get('/me', authReadRateLimiter, authMiddleware, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.userId;
     const result = await executeQuery('SELECT id, email, display_name, avatar_url, (password_hash IS NOT NULL) AS has_password FROM users WHERE id = $1', [userId]);
-    const user = result.rows[0] || memoryStore.users.find(u => u.id === userId);
+    const user = result.rows[0] || (!isProd ? memoryStore.users.find(u => u.id === userId) : null);
 
     if (user) {
       res.json({
@@ -286,7 +405,7 @@ router.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => {
 });
 
 // Change Password (from Settings - Authenticated)
-router.post('/change-password', authMiddleware, async (req: AuthenticatedRequest, res) => {
+router.post('/change-password', authMiddleware, sensitiveAccountRateLimiter, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.userId;
     const { currentPassword, newPassword } = req.body;
@@ -310,7 +429,7 @@ router.post('/change-password', authMiddleware, async (req: AuthenticatedRequest
     }
 
     const result = await executeQuery('SELECT * FROM users WHERE id = $1', [userId]);
-    let user = result.rows[0] || memoryStore.users.find(u => u.id === userId);
+    let user = result.rows[0] || (!isProd ? memoryStore.users.find(u => u.id === userId) : null);
 
     if (!user) {
       return res.status(404).json({ error: 'User account not found' });
@@ -337,19 +456,15 @@ router.post('/change-password', authMiddleware, async (req: AuthenticatedRequest
     );
 
     const newTokenVersion = updateRes.rows[0]?.token_version ?? ((user.token_version || 1) + 1);
-    if (user.passwordHash !== undefined) {
-      user.passwordHash = newHash;
+    if (!isProd) {
+      if (user.passwordHash !== undefined) user.passwordHash = newHash;
+      user.password_hash = newHash;
+      user.token_version = newTokenVersion;
+      if (user.tokenVersion !== undefined) user.tokenVersion = newTokenVersion;
     }
-    user.password_hash = newHash;
-    user.token_version = newTokenVersion;
-    if (user.tokenVersion !== undefined) user.tokenVersion = newTokenVersion;
 
     // Issue fresh token with new tokenVersion so current active session remains valid
-    const freshToken = jwt.sign(
-      { userId: user.id, email: user.email, tokenVersion: newTokenVersion },
-      JWT_SECRET,
-      { expiresIn: '30d' }
-    );
+    const freshToken = signAuthToken(user.id, user.email, newTokenVersion);
 
     // Send security notification asynchronously
     EmailService.sendPasswordChangedNotice(user.email, user.display_name || user.displayName).catch(err => {
@@ -362,8 +477,8 @@ router.post('/change-password', authMiddleware, async (req: AuthenticatedRequest
   }
 });
 
-// Delete Account (Permanent User & Data Purge - Google Play Store & Privacy Policy Compliance)
-router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequest, res) => {
+// Delete Account (Permanent User & Data Purge - Transactional - M4)
+router.delete(['/account', '/me'], authMiddleware, sensitiveAccountRateLimiter, async (req: AuthenticatedRequest, res) => {
   try {
     const userId = req.userId;
     if (!userId) {
@@ -372,7 +487,7 @@ router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequ
     const { password, confirmation } = req.body || {};
 
     const userResult = await executeQuery('SELECT * FROM users WHERE id = $1', [userId]);
-    let user = userResult.rows[0] || memoryStore.users.find(u => u.id === userId);
+    let user = userResult.rows[0] || (!isProd ? memoryStore.users.find(u => u.id === userId) : null);
 
     if (!user) {
       return res.status(404).json({ error: 'User account not found' });
@@ -380,7 +495,6 @@ router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequ
 
     const existingHash = user.password_hash || user.passwordHash;
     if (existingHash) {
-      // User has a password set. Require password verification.
       if (!password || typeof password !== 'string') {
         return res.status(400).json({ error: 'Your current password is required to confirm account deletion.' });
       }
@@ -393,7 +507,6 @@ router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequ
         return res.status(400).json({ error: 'Incorrect password. Account deletion denied.' });
       }
     } else {
-      // Google-only account (no password set). Require confirmation string 'DELETE' or user's email
       const cleanConfirm = typeof confirmation === 'string' ? confirmation.trim().toUpperCase() : '';
       const cleanEmail = typeof confirmation === 'string' ? confirmation.trim().toLowerCase() : '';
       if (cleanConfirm !== 'DELETE' && cleanEmail !== (user.email || '').toLowerCase()) {
@@ -401,28 +514,35 @@ router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequ
       }
     }
 
-    // Explicit cascading cleanup in PostgreSQL:
-    // 1. schedule_slots (via schedule_weeks)
-    await executeQuery('DELETE FROM schedule_slots WHERE week_id IN (SELECT id FROM schedule_weeks WHERE user_id = $1)', [userId]);
-    // 2. todo_items (via schedule_weeks)
-    await executeQuery('DELETE FROM todo_items WHERE week_id IN (SELECT id FROM schedule_weeks WHERE user_id = $1)', [userId]);
-    // 3. schedule_weeks (includes weekly_notes and note_sheets)
-    await executeQuery('DELETE FROM schedule_weeks WHERE user_id = $1', [userId]);
-    // 4. habit_logs
-    await executeQuery('DELETE FROM habit_logs WHERE user_id = $1', [userId]);
-    // 5. user_day_templates
-    await executeQuery('DELETE FROM user_day_templates WHERE user_id = $1', [userId]);
-    // 6. user_categories
-    await executeQuery('DELETE FROM user_categories WHERE user_id = $1', [userId]);
-    // 7. password_reset_tokens
-    await executeQuery('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
-    // 8. users
-    await executeQuery('DELETE FROM users WHERE id = $1', [userId]);
+    // M4: Execute cascading cleanup inside an atomic PostgreSQL transaction
+    const dbClient = await pool.connect();
+    try {
+      await dbClient.query('BEGIN');
+      await dbClient.query('DELETE FROM schedule_slots WHERE week_id IN (SELECT id FROM schedule_weeks WHERE user_id = $1)', [userId]);
+      await dbClient.query('DELETE FROM todo_items WHERE week_id IN (SELECT id FROM schedule_weeks WHERE user_id = $1)', [userId]);
+      await dbClient.query('DELETE FROM schedule_weeks WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM habit_logs WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM user_day_templates WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM user_categories WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM revoked_tokens WHERE user_id = $1', [userId]);
+      await dbClient.query('DELETE FROM users WHERE id = $1', [userId]);
+      await dbClient.query('COMMIT');
+    } catch (txErr) {
+      await dbClient.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      dbClient.release();
+    }
 
-    // Memory Store cleanup (fallback)
-    if (memoryStore) {
+    // Memory Store cleanup (dev fallback only - H2)
+    if (!isProd && memoryStore) {
       memoryStore.users = memoryStore.users.filter(u => u.id !== userId);
-      delete memoryStore.scheduleWeeks[userId];
+      Object.keys(memoryStore.scheduleWeeks).forEach(k => {
+        if (k === userId || k.startsWith(`${userId}_`)) {
+          delete memoryStore.scheduleWeeks[k];
+        }
+      });
       delete memoryStore.habitLogs[userId];
       delete memoryStore.todos[userId];
       delete memoryStore.dayTemplates[userId];
@@ -440,8 +560,8 @@ router.delete(['/account', '/me'], authMiddleware, async (req: AuthenticatedRequ
   }
 });
 
-// Forgot Password (Public - Generates reset token & sends Brevo email)
-router.post('/forgot-password', async (req, res) => {
+// Forgot Password (Public - Protected by IP rate limit, per-email burst/daily cap, & Brevo circuit breaker - C1)
+router.post('/forgot-password', forgotPasswordRateLimiter, async (req, res) => {
   const startTime = Date.now();
   try {
     const { email } = req.body;
@@ -450,31 +570,66 @@ router.post('/forgot-password', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.length > 255 || !EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Valid email address is required' });
+    }
+
     const genericSuccess = {
       message: 'If an account exists for this email address, a password reset link has been dispatched. Please check your inbox.'
     };
 
     // Finding 20: In production, surface failure if email delivery service is unconfigured
-    if (process.env.NODE_ENV === 'production' && !EmailService.isConfigured()) {
+    if (isProd && !EmailService.isConfigured()) {
       return res.status(503).json({ error: 'Email delivery service is currently unavailable. Please try again later.' });
     }
 
     const userResult = await executeQuery('SELECT id, email, display_name, is_disabled FROM users WHERE LOWER(email) = $1', [cleanEmail]);
     let user = userResult.rows[0];
 
-    if (!user) {
+    if (!user && !isProd) {
       const memUser = memoryStore.users.find(u => u.email.toLowerCase() === cleanEmail);
       if (memUser) user = memUser;
     }
 
-    if (!user || user.is_disabled) {
-      // Finding 17: Timing mitigation for non-existent users (perform dummy crypto work and DB query)
+    let shouldSuppressSend = !user || Boolean(user.is_disabled);
+
+    // C1: Per-email sliding-window burst cap (max 2 / 15 min) & daily cap (max 5 / 24h)
+    // Silently suppresses email dispatch while preserving exact 200 OK generic response (Finding 17 anti-enumeration)
+    if (!shouldSuppressSend && user) {
+      try {
+        const capRes = await executeQuery(
+          `SELECT
+             COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '15 minutes')::int AS recent_15m,
+             COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '24 hours')::int AS recent_24h
+           FROM password_reset_tokens
+           WHERE user_id = $1`,
+          [user.id]
+        );
+        const recent15m = capRes.rows[0]?.recent_15m ?? 0;
+        const recent24h = capRes.rows[0]?.recent_24h ?? 0;
+        if (recent15m >= RESET_BURST_MAX_15M || recent24h >= RESET_DAILY_MAX_24H) {
+          shouldSuppressSend = true;
+          console.warn(`🛡️ [Auth] Per-email reset cap reached for user ${user.id} (15m=${recent15m}, 24h=${recent24h}); suppressing email.`);
+        }
+      } catch (capErr: any) {
+        console.warn('Could not evaluate per-email reset cap:', capErr.message);
+      }
+    }
+
+    if (shouldSuppressSend) {
+      // Finding 17: Timing mitigation for non-existent, disabled, or per-email-throttled accounts
       const dummyToken = crypto.randomBytes(32).toString('hex');
       crypto.createHash('sha256').update(dummyToken).digest('hex');
       try {
         await executeQuery('SELECT id FROM users WHERE id = $1', ['00000000-0000-0000-0000-000000000000']);
       } catch {}
     } else {
+      // L1: Opportunistically prune old used/expired reset tokens (>24h old)
+      executeQuery(
+        `DELETE FROM password_reset_tokens
+         WHERE (used = TRUE OR expires_at < NOW()) AND created_at < NOW() - INTERVAL '24 hours'`
+      ).catch(() => {});
+
       // Generate secure 32-byte hex token and store its SHA-256 hash
       const rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -489,7 +644,7 @@ router.post('/forgot-password', async (req, res) => {
         [user.id, tokenHash, expiresAt]
       );
 
-      if (memoryStore.passwordResetTokens) {
+      if (!isProd && memoryStore.passwordResetTokens) {
         memoryStore.passwordResetTokens.push({
           userId: user.id,
           email: cleanEmail,
@@ -502,7 +657,7 @@ router.post('/forgot-password', async (req, res) => {
       // Finding 14: Never pass client Origin/Referer headers
       // In dev/test, await email send so QA mailbox reader can capture link from log
       const sendPromise = EmailService.sendPasswordResetEmail(cleanEmail, user.display_name || user.displayName || 'User', rawToken);
-      if (process.env.NODE_ENV !== 'production') {
+      if (!isProd) {
         await sendPromise;
       } else {
         sendPromise.catch(err => {
@@ -511,7 +666,7 @@ router.post('/forgot-password', async (req, res) => {
       }
     }
 
-    // Finding 17: Pad response time to eliminate timing side-channel differences between existing and unknown accounts
+    // Finding 17: Pad response time to eliminate timing side-channel differences
     const MIN_RESPONSE_TIME_MS = 100;
     const elapsed = Date.now() - startTime;
     if (elapsed < MIN_RESPONSE_TIME_MS) {
@@ -525,7 +680,7 @@ router.post('/forgot-password', async (req, res) => {
 });
 
 // Reset Password (Public - Verifies token & updates password)
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', resetPasswordRateLimiter, async (req, res) => {
   try {
     const { email, token, newPassword } = req.body;
 
@@ -565,7 +720,7 @@ router.post('/reset-password', async (req, res) => {
 
     let record = result.rows[0];
 
-    if (!record && memoryStore.passwordResetTokens) {
+    if (!record && !isProd && memoryStore.passwordResetTokens) {
       const memToken = memoryStore.passwordResetTokens.find(
         t => t.email.toLowerCase() === cleanEmail && t.tokenHash === tokenHash
       );
@@ -598,7 +753,6 @@ router.post('/reset-password', async (req, res) => {
     }
 
     // Finding 28: Atomically consume the token BEFORE doing the slow bcrypt hashing (~60-100ms)
-    // This prevents concurrent requests from spending the same reset token more than once.
     if (record.token_id !== 'mem_tok') {
       const consumeResult = await executeQuery(
         'UPDATE password_reset_tokens SET used = TRUE WHERE id = $1 AND used = FALSE AND expires_at > NOW() RETURNING id',
@@ -607,7 +761,7 @@ router.post('/reset-password', async (req, res) => {
       if (!consumeResult.rows || consumeResult.rows.length === 0) {
         return res.status(400).json({ error: 'This password reset link is invalid or has already been used. Please request a new one.' });
       }
-    } else if (memoryStore.passwordResetTokens) {
+    } else if (!isProd && memoryStore.passwordResetTokens) {
       const memToken = memoryStore.passwordResetTokens.find(
         t => t.email.toLowerCase() === cleanEmail && t.tokenHash === tokenHash
       );
@@ -620,17 +774,22 @@ router.post('/reset-password', async (req, res) => {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(newPassword, salt);
 
-    // Finding 15: Increment token_version to invalidate prior/stolen sessions
+    // Finding 15 + C3: Increment token_version to invalidate prior/stolen sessions and mark email_verified = true (user proved inbox ownership)
     await executeQuery(
-      'UPDATE users SET password_hash = $1, token_version = COALESCE(token_version, 1) + 1 WHERE id = $2',
+      'UPDATE users SET password_hash = $1, token_version = COALESCE(token_version, 1) + 1, email_verified = true WHERE id = $2',
       [passwordHash, record.user_id]
     );
 
-    const memUser = memoryStore.users.find(u => u.id === record.user_id);
-    if (memUser) {
-      memUser.passwordHash = passwordHash;
-      memUser.password_hash = passwordHash;
-      memUser.token_version = (memUser.token_version || 1) + 1;
+    clearFailedLoginAttempts(cleanEmail);
+
+    if (!isProd) {
+      const memUser = memoryStore.users.find(u => u.id === record.user_id);
+      if (memUser) {
+        memUser.passwordHash = passwordHash;
+        memUser.password_hash = passwordHash;
+        memUser.token_version = (memUser.token_version || 1) + 1;
+        memUser.email_verified = true;
+      }
     }
 
     // Send security notification
@@ -645,4 +804,3 @@ router.post('/reset-password', async (req, res) => {
 });
 
 export default router;
-

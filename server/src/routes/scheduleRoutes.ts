@@ -8,6 +8,9 @@ import { isValidDateRange } from '../utils/dateValidation.js';
 import { sendError } from '../utils/errorHandler.js';
 
 const router = Router();
+const isProd = process.env.NODE_ENV === 'production';
+const SLOT_KEY_REGEX = /^\d{4}-\d{2}-\d{2}_(?:[01]\d|2[0-3]):(?:00|30)$/;
+const MAX_WEEKS_PER_USER = parseInt(process.env.MAX_WEEKS_PER_USER || '1000', 10);
 router.use(authMiddleware);
 
 // GET Week Schedule Slots for authenticated user ONLY
@@ -47,8 +50,8 @@ router.get('/week/:weekStart', async (req: AuthenticatedRequest, res) => {
           ...(r.is_productive !== null && r.is_productive !== undefined ? { isProductive: r.is_productive } : {})
         };
       });
-    } else {
-      // Memory Store fallback
+    } else if (!isProd) {
+      // Memory Store fallback (non-production only - H2)
       const userWeekKey = `${userId}_${weekStart}`;
       const memWeek = memoryStore.scheduleWeeks[userWeekKey];
       if (memWeek) {
@@ -72,7 +75,7 @@ router.post('/slot', async (req: AuthenticatedRequest, res) => {
       return res.status(401).json({ error: 'Unauthorized access' });
     }
 
-    if (!weekStart || !slotKey) {
+    if (!weekStart || !slotKey || typeof weekStart !== 'string' || typeof slotKey !== 'string') {
       return res.status(400).json({ error: 'weekStart and slotKey are required' });
     }
 
@@ -80,35 +83,62 @@ router.post('/slot', async (req: AuthenticatedRequest, res) => {
       return res.status(400).json({ error: 'Invalid date: weekStart must be between 1800-01-01 and 2200-12-31' });
     }
 
+    // H1/M4: Enforce strict 30-min grid slotKey format (YYYY-MM-DD_HH:00 or HH:30)
+    if (!SLOT_KEY_REGEX.test(slotKey)) {
+      return res.status(400).json({ error: 'Invalid slotKey format: expected YYYY-MM-DD_HH:00 or YYYY-MM-DD_HH:30' });
+    }
+
     const slotDate = slotKey.split('_')[0];
     if (!isValidDateRange(slotDate)) {
       return res.status(400).json({ error: 'Invalid date in slotKey: must be between 1800-01-01 and 2200-12-31' });
     }
 
+    const cleanPlannedTask = String(plannedTask || '').slice(0, 255);
+    const cleanActualTask = String(actualTask || plannedTask || '').slice(0, 255);
+    const cleanCategory = String(category || 'General').trim().slice(0, 50) || 'General';
+    const cleanStatus = String(status || 'Pending').trim().slice(0, 20) || 'Pending';
+    const cleanNotes = String(notes || '').slice(0, 2000);
+    const parsedPlanned = isNaN(parseInt(planned, 10)) ? 30 : Math.min(1440, Math.max(0, parseInt(planned, 10)));
+    const parsedActual = (actual !== undefined && !isNaN(parseInt(actual, 10))) ? Math.min(1440, Math.max(0, parseInt(actual, 10))) : 0;
+
     const slotObj: Record<string, any> = {
-      plannedTask: plannedTask || '',
-      actualTask: actualTask || plannedTask || '',
-      category: category || 'General',
-      planned: isNaN(parseInt(planned, 10)) ? 30 : parseInt(planned, 10),
-      actual: actual !== undefined && !isNaN(parseInt(actual, 10)) ? parseInt(actual, 10) : 0,
-      status: status || 'Pending',
-      notes: notes || ''
+      plannedTask: cleanPlannedTask,
+      actualTask: cleanActualTask,
+      category: cleanCategory,
+      planned: parsedPlanned,
+      actual: parsedActual,
+      status: cleanStatus,
+      notes: cleanNotes
     };
 
     const shouldClear = clearProductive === true || isProductive === null;
     const prodVal = typeof isProductive === 'boolean' ? isProductive : null;
 
-    // 1. Ensure schedule_weeks row exists specifically for THIS user_id and weekStart
+    // 1. Check week quota before creating a brand-new schedule_weeks row (H1)
     let weekId: string | null = null;
-    const weekRes = await executeQuery(
-      `INSERT INTO schedule_weeks (user_id, start_date) 
-       VALUES ($1, $2::date) 
-       ON CONFLICT (user_id, start_date) DO UPDATE SET start_date = EXCLUDED.start_date
-       RETURNING id`,
+    const existingWeek = await executeQuery(
+      `SELECT id FROM schedule_weeks WHERE user_id = $1 AND start_date = $2::date`,
       [userId, weekStart]
     );
-
-    weekId = weekRes.rows[0]?.id;
+    if (existingWeek.rows.length > 0) {
+      weekId = existingWeek.rows[0].id;
+    } else {
+      const weekCountRes = await executeQuery(
+        `SELECT COUNT(*)::int AS count FROM schedule_weeks WHERE user_id = $1`,
+        [userId]
+      );
+      if ((weekCountRes.rows[0]?.count ?? 0) >= MAX_WEEKS_PER_USER) {
+        return res.status(400).json({ error: `Schedule week quota exceeded (maximum ${MAX_WEEKS_PER_USER} weeks per account).` });
+      }
+      const weekRes = await executeQuery(
+        `INSERT INTO schedule_weeks (user_id, start_date) 
+         VALUES ($1, $2::date) 
+         ON CONFLICT (user_id, start_date) DO UPDATE SET start_date = EXCLUDED.start_date
+         RETURNING id`,
+        [userId, weekStart]
+      );
+      weekId = weekRes.rows[0]?.id;
+    }
     if (!weekId) {
       const getRes = await executeQuery(`SELECT id FROM schedule_weeks WHERE start_date = $1::date AND user_id = $2`, [weekStart, userId]);
       weekId = getRes.rows[0]?.id;
@@ -145,22 +175,24 @@ router.post('/slot', async (req: AuthenticatedRequest, res) => {
       }
     }
 
-    // Memory Store Cache
-    const userWeekKey = `${userId}_${weekStart}`;
-    if (!memoryStore.scheduleWeeks[userWeekKey]) {
-      memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
-    }
-    if (!weekId) {
-      const existingMemSlot = memoryStore.scheduleWeeks[userWeekKey].slots[slotKey];
-      if (shouldClear) {
-        delete slotObj.isProductive;
-      } else if (typeof isProductive === 'boolean') {
-        slotObj.isProductive = isProductive;
-      } else if (existingMemSlot && typeof existingMemSlot.isProductive === 'boolean') {
-        slotObj.isProductive = existingMemSlot.isProductive;
+    // Memory Store Cache (non-production only - H2)
+    if (!isProd) {
+      const userWeekKey = `${userId}_${weekStart}`;
+      if (!memoryStore.scheduleWeeks[userWeekKey]) {
+        memoryStore.scheduleWeeks[userWeekKey] = { slots: {}, habits: [], todos: [], notes: '' };
       }
+      if (!weekId) {
+        const existingMemSlot = memoryStore.scheduleWeeks[userWeekKey].slots[slotKey];
+        if (shouldClear) {
+          delete slotObj.isProductive;
+        } else if (typeof isProductive === 'boolean') {
+          slotObj.isProductive = isProductive;
+        } else if (existingMemSlot && typeof existingMemSlot.isProductive === 'boolean') {
+          slotObj.isProductive = existingMemSlot.isProductive;
+        }
+      }
+      memoryStore.scheduleWeeks[userWeekKey].slots[slotKey] = slotObj;
     }
-    memoryStore.scheduleWeeks[userWeekKey].slots[slotKey] = slotObj;
 
     res.json({ message: 'Slot saved successfully', slotKey, slot: slotObj });
   } catch (err: any) {
@@ -188,10 +220,12 @@ router.delete('/slot', async (req: AuthenticatedRequest, res) => {
 
     let deleted = false;
 
-    const userWeekKey = `${userId}_${weekStart}`;
-    if (memoryStore.scheduleWeeks[userWeekKey] && memoryStore.scheduleWeeks[userWeekKey].slots && memoryStore.scheduleWeeks[userWeekKey].slots[slotKey]) {
-      delete memoryStore.scheduleWeeks[userWeekKey].slots[slotKey];
-      deleted = true;
+    if (!isProd) {
+      const userWeekKey = `${userId}_${weekStart}`;
+      if (memoryStore.scheduleWeeks[userWeekKey] && memoryStore.scheduleWeeks[userWeekKey].slots && memoryStore.scheduleWeeks[userWeekKey].slots[slotKey]) {
+        delete memoryStore.scheduleWeeks[userWeekKey].slots[slotKey];
+        deleted = true;
+      }
     }
 
     try {

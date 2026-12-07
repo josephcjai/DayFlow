@@ -9,11 +9,11 @@
  * 6. Cascade Clear / Keep Scheduled Slots on Todo Deletion
  * 7. Per-user & per-week PostgreSQL persistence
  */
-import { getCurrentWeekData, saveStateToStorage, getWeekDates, getWeekKey, getMonday, STATE, formatDateISO, formatDateDisplay, formatDateDisplayShort, markNotesDirty, clearNotesDirty, markNotesSaveFailed, clearNotesSaveFailed, setNotesInFlight, clearNotesInFlight, isDirtyNotes, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.4';
-import { ApiClient } from './apiClient.js?v=2.10.4';
-import { escapeHtml, showToast } from './utils.js?v=2.10.4';
-import { TIME_SLOTS } from './grid.js?v=2.10.4';
-import { parseMarkdown } from './markdown.js?v=2.10.4';
+import { getCurrentWeekData, saveStateToStorage, getWeekDates, getWeekKey, getMonday, STATE, formatDateISO, formatDateDisplay, formatDateDisplayShort, markNotesDirty, clearNotesDirty, markNotesSaveFailed, clearNotesSaveFailed, setNotesInFlight, clearNotesInFlight, isDirtyNotes, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.5';
+import { ApiClient } from './apiClient.js?v=2.10.5';
+import { escapeHtml, showToast, sanitizeColor } from './utils.js?v=2.10.5';
+import { TIME_SLOTS } from './grid.js?v=2.10.5';
+import { parseMarkdown } from './markdown.js?v=2.10.5';
 
 let currentEditorContext = null; // { weekKey, dateKey, sheetId }
 
@@ -1028,16 +1028,17 @@ export function renderNotes(todoList, weeklyNotesTextarea, onGridUpdated) {
       li.className = `todo-item ${item.completed ? 'completed' : ''}`;
       const priorityHtml = getPriorityBadgeHtml(item.priority);
       const dueBadgeHtml = getDueDateBadgeHtml(item.dueDate, item.completed);
-      const catColor = getCategoryColor(item.category);
-      const catIcon = getCategoryIcon(item.category);
+      const catColor = sanitizeColor(getCategoryColor(item.category));
+      const catIcon = escapeHtml(getCategoryIcon(item.category));
+      const safeItemId = escapeHtml(String(item.id || ''));
       const categoryHtml = item.category ? `<span class="todo-category-badge" style="border-left: 3px solid ${catColor};">${catIcon ? `${catIcon} ` : ''}${escapeHtml(item.category)}</span>` : '';
       
       const scheduledInfo = findScheduledSlotForTodo(item, weekData.slots);
-      const scheduledHtml = scheduledInfo ? `<span class="todo-scheduled-badge" title="Scheduled on timeline grid">📅 ${scheduledInfo}</span>` : '';
+      const scheduledHtml = scheduledInfo ? `<span class="todo-scheduled-badge" title="Scheduled on timeline grid">📅 ${escapeHtml(scheduledInfo)}</span>` : '';
 
       li.innerHTML = `
         <div class="todo-item-content">
-          <input type="checkbox" ${item.completed ? 'checked' : ''} data-id="${item.id}" title="Toggle Completion">
+          <input type="checkbox" ${item.completed ? 'checked' : ''} data-id="${safeItemId}" title="Toggle Completion">
           <div class="todo-item-details">
             <span class="todo-text">${escapeHtml(item.text)}</span>
             ${priorityHtml}
@@ -1047,9 +1048,9 @@ export function renderNotes(todoList, weeklyNotesTextarea, onGridUpdated) {
           </div>
         </div>
         <div class="todo-item-actions">
-          <button type="button" class="edit-todo-btn" data-id="${item.id}" title="Edit this priority item">✏️</button>
-          <button type="button" class="schedule-todo-btn" data-id="${item.id}" title="Schedule this priority goal across 15–20 days or into a single time slot">📅 Schedule</button>
-          <button class="delete-todo-btn" data-id="${item.id}" title="Delete Item">✕</button>
+          <button type="button" class="edit-todo-btn" data-id="${safeItemId}" title="Edit this priority item">✏️</button>
+          <button type="button" class="schedule-todo-btn" data-id="${safeItemId}" title="Schedule this priority goal across 15–20 days or into a single time slot">📅 Schedule</button>
+          <button class="delete-todo-btn" data-id="${safeItemId}" title="Delete Item">✕</button>
         </div>
       `;
       todoList.appendChild(li);
@@ -1274,6 +1275,22 @@ export function setCancelAutosaveCallback(fn) {
   cancelAutosaveCallback = fn;
 }
 
+/**
+ * Resets transient notes editor tracking state on logout / login transitions
+ * so a cleared pre-login textarea can never overwrite saved cloud notes.
+ */
+export function resetNotesEditorContext() {
+  if (cancelAutosaveCallback) {
+    cancelAutosaveCallback();
+  }
+  currentEditorContext = null;
+  clearNotesDirty();
+  clearNotesInFlight();
+  if (STATE.failedNotesWeekKeys && typeof STATE.failedNotesWeekKeys.clear === 'function') {
+    STATE.failedNotesWeekKeys.clear();
+  }
+}
+
 export async function flushCurrentNoteEditor() {
   if (cancelAutosaveCallback) {
     cancelAutosaveCallback();
@@ -1403,11 +1420,11 @@ export function renderNoteSheetsTabs(tabBarEl, textarea, previewEl, wordCountEl)
 
     let deleteBtnHtml = '';
     if (!sheet.isDefault) {
-      deleteBtnHtml = `<button type="button" class="note-sheet-tab-delete" data-id="${sheet.id}" title="Delete Sheet">✕</button>`;
+      deleteBtnHtml = `<button type="button" class="note-sheet-tab-delete" data-id="${escapeHtml(String(sheet.id || ''))}" title="Delete Sheet">✕</button>`;
     }
 
     tabBtn.innerHTML = `
-      <span class="note-sheet-tab-icon">${sheet.icon || '📝'}</span>
+      <span class="note-sheet-tab-icon">${escapeHtml(sheet.icon || '📝')}</span>
       <span class="note-sheet-tab-title">${escapeHtml(displayTitle)}</span>
       ${deleteBtnHtml}
     `;
@@ -1508,6 +1525,10 @@ export function openDeleteNoteSheetModal(sheet, ta, preview, wordCount, tabBar) 
   }
 }
 
+const MAX_NOTE_SHEET_CHARS = 50000;
+const WARN_NOTE_SHEET_CHARS = 45000;
+let lastNoteLimitToastAt = 0;
+
 export function updateMarkdownPreview(textarea, previewContainer, wordCountContainer) {
   const ta = textarea || document.getElementById('weeklyNotesTextarea');
   const preview = previewContainer || document.getElementById('weeklyNotesPreview');
@@ -1542,13 +1563,37 @@ export function updateMarkdownPreview(textarea, previewContainer, wordCountConta
     const trimmed = content.trim();
     const words = trimmed ? trimmed.split(/\s+/).length : 0;
     const chars = content.length;
-    wordCount.textContent = `${words} ${words === 1 ? 'word' : 'words'} • ${chars} ${chars === 1 ? 'char' : 'chars'}`;
+    const wordLabel = `${words} ${words === 1 ? 'word' : 'words'}`;
+    if (chars > MAX_NOTE_SHEET_CHARS) {
+      wordCount.textContent = `${wordLabel} • ${chars.toLocaleString()} / ${MAX_NOTE_SHEET_CHARS.toLocaleString()} chars (Limit exceeded!)`;
+      wordCount.style.color = '#ef4444';
+      const now = Date.now();
+      if (now - lastNoteLimitToastAt > 8000) {
+        lastNoteLimitToastAt = now;
+        showToast(`⚠️ Note exceeds the ${MAX_NOTE_SHEET_CHARS.toLocaleString()}-character limit and cannot sync to cloud. Shorten it or click "+ Add Sheet".`, 'error', 6000);
+      }
+    } else if (chars >= WARN_NOTE_SHEET_CHARS) {
+      wordCount.textContent = `${wordLabel} • ${chars.toLocaleString()} / ${MAX_NOTE_SHEET_CHARS.toLocaleString()} chars`;
+      wordCount.style.color = '#f59e0b';
+    } else {
+      wordCount.textContent = `${wordLabel} • ${chars.toLocaleString()} / ${MAX_NOTE_SHEET_CHARS.toLocaleString()} chars`;
+      wordCount.style.color = '';
+    }
   }
 }
 
 export function initMarkdownScratchpad(domElements) {
   if (scratchpadInitialized) return;
   scratchpadInitialized = true;
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('dayflow:notes-too-large', (e) => {
+      const msg = e.detail?.message || 'Note is too large to save (max 50,000 chars per sheet / 150 KB per week).';
+      showToast(`⚠️ ${msg}`, 'error', 5500);
+      const savedStatus = document.getElementById('notesSavedStatus');
+      if (savedStatus) savedStatus.textContent = 'Limit exceeded (not saved)';
+    });
+  }
 
   const {
     weeklyNotesTextarea: ta,

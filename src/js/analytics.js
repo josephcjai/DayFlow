@@ -5,9 +5,9 @@
  * 2. Week Mode: Weekly KPI, 7-category time distribution, and Mon-Sun consistency trend
  * 3. Month Mode: Monthly KPI aggregation across all weeks, monthly category breakdown, and weekly trend distribution
  */
-import { getCurrentWeekData, STATE, getWeekDates, formatDateISO, formatDateDisplay, formatDateDisplayShort, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive } from './state.js?v=2.10.4';
-import { escapeHtml, getPriorityPoints } from './utils.js?v=2.10.4';
-import { USER_SETTINGS, isSlotProductive } from './settings.js?v=2.10.4';
+import { getCurrentWeekData, STATE, getWeekDates, formatDateISO, formatDateDisplay, formatDateDisplayShort, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive } from './state.js?v=2.10.5';
+import { escapeHtml, getPriorityPoints, sanitizeColor } from './utils.js?v=2.10.5';
+import { USER_SETTINGS, isSlotProductive } from './settings.js?v=2.10.5';
 
 export function renderAnalytics(
   statPlannedHours,
@@ -170,15 +170,17 @@ export function renderAnalytics(
         ? '<span class="prod-cat-badge-pill" title="Default productive category">⚡ High Impact</span>'
         : '';
 
+      const safeColor = sanitizeColor(data.color);
+      const safeName = escapeHtml(data.name);
       const item = document.createElement('div');
       item.className = 'cat-bar-item';
       item.innerHTML = `
         <div class="cat-bar-header">
-          <span><strong style="color: ${data.color}">■</strong> ${data.name}${prodBadgeHtml}</span>
+          <span><strong style="color: ${safeColor}">■</strong> ${safeName}${prodBadgeHtml}</span>
           <span>Planned: ${pVal}h | <strong>Actual: ${aVal}h</strong> (${pct}%)</span>
         </div>
         <div class="progress-track">
-          <div class="progress-fill" style="width: ${pct}%; background-color: ${data.color}"></div>
+          <div class="progress-fill" style="width: ${pct}%; background-color: ${safeColor}"></div>
         </div>
       `;
       categoryBarsContainer.appendChild(item);

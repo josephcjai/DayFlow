@@ -35,22 +35,22 @@ import {
   getCategoryIcon,
   syncCategoriesWithApi,
   resetStateCategoriesToDefault
-} from './state.js?v=2.10.4';
-import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.4';
-import { renderGrid, selectSlotCell, clearSlotSelection, clearCopiedSource, getAdjacentSlotKey, startCurrentSlotTicker, TIME_SLOTS, resetGridAutoScroll, scrollToCurrentSlot, updateBulkActionBar, syncMultiSelectedClasses } from './grid.js?v=2.10.4';
-import { initModal, openTaskModal } from './modal.js?v=2.10.4';
-import { renderHabits, addHabitLog, renderQuickPresetsUI } from './habits.js?v=2.10.4';
-import { renderAnalytics, initPointsBreakdownModal } from './analytics.js?v=2.10.4';
-import { renderNotes, initTodoFilterBar, initMarkdownScratchpad, getActiveSheetId, setActiveSheetId, flushCurrentNoteEditor, setSheetContent, markNotesDirty, setCancelAutosaveCallback, getSelectedDateISO } from './notes.js?v=2.10.4';
-import { initSettingsUI, USER_SETTINGS, saveUserSettings, getDayTemplates, getDayTemplateById, saveDayTemplate, renderSettingsDayTemplatesUI, syncDayTemplatesFromApi, isSlotProductive, resetUserSettingsToDefault, loadUserSettings, renderCategoriesManagementUI } from './settings.js?v=2.10.4';
-import { showToast, generateUUID, escapeHtml } from './utils.js?v=2.10.4';
+} from './state.js?v=2.10.5';
+import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.5';
+import { renderGrid, selectSlotCell, clearSlotSelection, clearCopiedSource, getAdjacentSlotKey, startCurrentSlotTicker, TIME_SLOTS, resetGridAutoScroll, scrollToCurrentSlot, updateBulkActionBar, syncMultiSelectedClasses } from './grid.js?v=2.10.5';
+import { initModal, openTaskModal } from './modal.js?v=2.10.5';
+import { renderHabits, addHabitLog, renderQuickPresetsUI } from './habits.js?v=2.10.5';
+import { renderAnalytics, initPointsBreakdownModal } from './analytics.js?v=2.10.5';
+import { renderNotes, initTodoFilterBar, initMarkdownScratchpad, getActiveSheetId, setActiveSheetId, flushCurrentNoteEditor, resetNotesEditorContext, setSheetContent, markNotesDirty, setCancelAutosaveCallback, getSelectedDateISO } from './notes.js?v=2.10.5';
+import { initSettingsUI, USER_SETTINGS, saveUserSettings, getDayTemplates, getDayTemplateById, saveDayTemplate, renderSettingsDayTemplatesUI, syncDayTemplatesFromApi, isSlotProductive, resetUserSettingsToDefault, loadUserSettings, renderCategoriesManagementUI } from './settings.js?v=2.10.5';
+import { showToast, generateUUID, escapeHtml, sanitizeColor } from './utils.js?v=2.10.5';
 import {
   initNotificationEngine,
   updateNotificationBellUI,
   requestNotificationPermission,
   getNotificationPermissionStatus,
   playNotificationSound
-} from './notifications.js?v=2.10.4';
+} from './notifications.js?v=2.10.5';
 
 const DOM = {};
 
@@ -269,13 +269,51 @@ function initAuthUI() {
     });
   }
 
-  // Submit Forgot Password Request
+  // Submit Forgot Password Request (C1: 60-second client cooldown to prevent accidental/spam repeat clicks)
   if (DOM.landingForgotPasswordForm) {
+    const FORGOT_COOLDOWN_KEY = 'dayflow_forgot_cooldown_until';
+    const FORGOT_COOLDOWN_MS = 60 * 1000;
+    let forgotCooldownTimer = null;
+
+    const updateForgotCooldownUI = () => {
+      if (!DOM.landingForgotSubmitBtn) return;
+      let until = 0;
+      try {
+        until = parseInt(sessionStorage.getItem(FORGOT_COOLDOWN_KEY) || '0', 10);
+      } catch (e) {}
+      const remainingSec = Math.ceil((until - Date.now()) / 1000);
+      if (remainingSec > 0) {
+        DOM.landingForgotSubmitBtn.disabled = true;
+        DOM.landingForgotSubmitBtn.textContent = `Resend available in ${remainingSec}s`;
+        if (!forgotCooldownTimer) {
+          forgotCooldownTimer = setInterval(updateForgotCooldownUI, 1000);
+        }
+      } else {
+        if (forgotCooldownTimer) {
+          clearInterval(forgotCooldownTimer);
+          forgotCooldownTimer = null;
+        }
+        DOM.landingForgotSubmitBtn.disabled = false;
+        DOM.landingForgotSubmitBtn.textContent = 'Send Reset Link';
+      }
+    };
+
+    updateForgotCooldownUI();
+
     DOM.landingForgotPasswordForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!DOM.landingForgotEmail) return;
       const email = DOM.landingForgotEmail.value.trim();
       if (!email) return;
+
+      let existingUntil = 0;
+      try {
+        existingUntil = parseInt(sessionStorage.getItem(FORGOT_COOLDOWN_KEY) || '0', 10);
+      } catch (err) {}
+      if (existingUntil > Date.now()) {
+        updateForgotCooldownUI();
+        return;
+      }
 
       if (DOM.landingForgotSubmitBtn) {
         DOM.landingForgotSubmitBtn.disabled = true;
@@ -287,6 +325,9 @@ function initAuthUI() {
 
       try {
         const res = await ApiClient.forgotPassword(email);
+        try {
+          sessionStorage.setItem(FORGOT_COOLDOWN_KEY, String(Date.now() + FORGOT_COOLDOWN_MS));
+        } catch (err) {}
         if (DOM.landingForgotStatusMsg) {
           DOM.landingForgotStatusMsg.textContent = res.message || 'If an account exists, a reset link has been dispatched to your email.';
           DOM.landingForgotStatusMsg.style.display = 'block';
@@ -303,10 +344,7 @@ function initAuthUI() {
           DOM.landingForgotStatusMsg.style.borderColor = 'rgba(239, 68, 68, 0.3)';
         }
       } finally {
-        if (DOM.landingForgotSubmitBtn) {
-          DOM.landingForgotSubmitBtn.disabled = false;
-          DOM.landingForgotSubmitBtn.textContent = 'Send Reset Link';
-        }
+        updateForgotCooldownUI();
       }
     });
   }
@@ -387,8 +425,16 @@ function initAuthUI() {
     }
   }
 
-  DOM.logoutBtn.addEventListener('click', () => {
+  DOM.logoutBtn.addEventListener('click', async () => {
+    // Flush any unsaved notes to server BEFORE revoking the JWT token
+    try {
+      await flushCurrentNoteEditor();
+    } catch (e) {}
+
+    // M2: Revoke current JWT on the server before wiping client storage
+    await ApiClient.logout(false);
     resetGridAutoScroll();
+    resetNotesEditorContext();
     localStorage.removeItem('dayflow_token');
     localStorage.removeItem('dayflow_user');
     try {
@@ -400,6 +446,7 @@ function initAuthUI() {
     } catch (e) {}
 
     // Cleanly reset in-memory state for privacy across user switches
+    STATE.activeView = 'grid';
     STATE.scheduleData = {};
     resetStateCategoriesToDefault();
     resetUserSettingsToDefault();
@@ -407,6 +454,7 @@ function initAuthUI() {
     clearSelectedSlotKeys();
     STATE.undoStack = [];
     STATE.redoStack = [];
+    if (DOM.weeklyNotesTextarea) DOM.weeklyNotesTextarea.value = '';
 
     // Immediately re-render UI so previous user's categories are wiped from DOM
     renderCategoryDropdowns();
@@ -430,12 +478,15 @@ function initAuthUI() {
       localStorage.removeItem('dayflow_token');
       localStorage.removeItem('dayflow_user');
       resetGridAutoScroll();
+      resetNotesEditorContext();
 
       // Finding 48: Suspension is reversible via admin CLI (enable). Do NOT purge all user data.
       // Clear session credentials and in-memory state so user is logged out, while preserving
       // offline pending queues (e.g. pending categories) so data survives re-activation.
+      STATE.activeView = 'grid';
       STATE.scheduleData = {};
       STATE.pendingSlotSaves = {};
+      if (DOM.weeklyNotesTextarea) DOM.weeklyNotesTextarea.value = '';
       if (STATE.selectedSlotKeys && typeof STATE.selectedSlotKeys.clear === 'function') {
         STATE.selectedSlotKeys.clear();
       }
@@ -610,8 +661,10 @@ function getSavedActiveView(isNewRegistration = false) {
   return USER_SETTINGS.defaultLandingView || 'grid';
 }
 
-async function switchView(view, syncBackend = true) {
-  await flushCurrentNoteEditor();
+async function switchView(view, syncBackend = true, skipFlush = false) {
+  if (!skipFlush) {
+    await flushCurrentNoteEditor();
+  }
   if (!VALID_VIEWS.includes(view)) view = 'grid';
   if (view === 'grid') {
     resetGridAutoScroll();
@@ -688,8 +741,9 @@ async function onAuthSuccess(user, isNewRegistration = false) {
     DOM.habitDateInput.value = formatDateISO(new Date());
   }
   ensureSampleDataForCurrentWeek();
+  resetNotesEditorContext();
   const initialView = getSavedActiveView(isNewRegistration);
-  await switchView(initialView, false);
+  await switchView(initialView, false, true);
   initNotificationEngine();
   initHeaderLayoutManager();
   startCurrentSlotTicker();
@@ -2359,7 +2413,7 @@ export function renderCategoryDropdowns() {
     const currentVal = catFilter.value;
     catFilter.innerHTML = `
       <option value="ALL">All Categories</option>
-      ${activeCats.map(c => `<option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>`).join('')}
+      ${activeCats.map(c => `<option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>`).join('')}
     `;
     if (activeCats.some(c => c.name === currentVal) || currentVal === 'ALL') {
       catFilter.value = currentVal;
@@ -2374,7 +2428,7 @@ export function renderCategoryDropdowns() {
   if (taskCatSelect) {
     const currentVal = taskCatSelect.value;
     taskCatSelect.innerHTML = activeCats.map(c => `
-      <option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>
+      <option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>
     `).join('');
     if (currentVal && activeCats.some(c => c.name === currentVal)) {
       taskCatSelect.value = currentVal;
@@ -2388,7 +2442,7 @@ export function renderCategoryDropdowns() {
   if (todoCatSelect) {
     const currentVal = todoCatSelect.value;
     todoCatSelect.innerHTML = activeCats.map(c => `
-      <option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>
+      <option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>
     `).join('');
     if (currentVal && activeCats.some(c => c.name === currentVal)) {
       todoCatSelect.value = currentVal;
@@ -2402,7 +2456,7 @@ export function renderCategoryDropdowns() {
   if (editTodoSelect) {
     const currentVal = editTodoSelect.value;
     editTodoSelect.innerHTML = activeCats.map(c => `
-      <option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>
+      <option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>
     `).join('');
     if (currentVal && activeCats.some(c => c.name === currentVal)) {
       editTodoSelect.value = currentVal;
@@ -2414,7 +2468,7 @@ export function renderCategoryDropdowns() {
   if (schedTodoSelect) {
     const currentVal = schedTodoSelect.value;
     schedTodoSelect.innerHTML = activeCats.map(c => `
-      <option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>
+      <option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>
     `).join('');
     if (currentVal && activeCats.some(c => c.name === currentVal)) {
       schedTodoSelect.value = currentVal;
@@ -2426,7 +2480,7 @@ export function renderCategoryDropdowns() {
   if (bulkAssignSelect) {
     const currentVal = bulkAssignSelect.value;
     bulkAssignSelect.innerHTML = activeCats.map(c => `
-      <option value="${escapeHtml(c.name)}">${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}</option>
+      <option value="${escapeHtml(c.name)}">${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}</option>
     `).join('');
     if (currentVal && activeCats.some(c => c.name === currentVal)) {
       bulkAssignSelect.value = currentVal;
@@ -2438,8 +2492,8 @@ export function renderCategoryDropdowns() {
   if (bulkCatMenu) {
     bulkCatMenu.innerHTML = activeCats.map(c => `
       <button type="button" class="bulk-cat-item" data-category="${escapeHtml(c.name)}">
-        <span class="cat-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c.color || '#64748b'};margin-right:6px;"></span>
-        ${c.icon ? `${c.icon} ` : ''}${escapeHtml(c.name)}
+        <span class="cat-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${sanitizeColor(c.color)};margin-right:6px;"></span>
+        ${c.icon ? `${escapeHtml(c.icon)} ` : ''}${escapeHtml(c.name)}
       </button>
     `).join('');
   }
@@ -2649,53 +2703,112 @@ function importDataJson(e) {
   const file = e.target.files[0];
   if (!file) return;
 
+  // M1: Guard against oversized backup files (max 5 MB)
+  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+  if (file.size > MAX_IMPORT_BYTES) {
+    alert('Backup file is too large (maximum allowed size is 5 MB).');
+    e.target.value = '';
+    return;
+  }
+
+  const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const SLOT_KEY_RE = /^\d{4}-\d{2}-\d{2}_(?:[01]\d|2[0-3]):(?:00|30)$/;
+  const safeParseJson = (raw) => JSON.parse(raw, (key, value) => {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      return undefined;
+    }
+    return value;
+  });
+  const sanitizeSlotsMap = (rawSlots) => {
+    const clean = {};
+    if (!rawSlots || typeof rawSlots !== 'object' || Array.isArray(rawSlots)) return clean;
+    for (const [k, v] of Object.entries(rawSlots)) {
+      if (!SLOT_KEY_RE.test(k) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+      clean[k] = {
+        plannedTask: String(v.plannedTask || v.title || '').slice(0, 255),
+        actualTask: String(v.actualTask || v.plannedTask || v.title || '').slice(0, 255),
+        category: String(v.category || 'General').slice(0, 50),
+        planned: Math.min(1440, Math.max(0, parseInt(v.planned, 10) || 30)),
+        actual: Math.min(1440, Math.max(0, parseInt(v.actual, 10) || 0)),
+        status: String(v.status || 'Pending').slice(0, 20),
+        notes: String(v.notes || '').slice(0, 2000),
+        ...(typeof v.isProductive === 'boolean' ? { isProductive: v.isProductive } : {})
+      };
+    }
+    return clean;
+  };
+  const sanitizeWeekPayload = (w) => {
+    if (!w || typeof w !== 'object' || Array.isArray(w)) return { slots: {}, habits: [], todos: [], notes: '' };
+    return {
+      slots: sanitizeSlotsMap(w.slots),
+      habits: Array.isArray(w.habits) ? w.habits.slice(0, 500).filter(h => h && typeof h === 'object') : [],
+      todos: Array.isArray(w.todos) ? w.todos.slice(0, 200).filter(t => t && typeof t === 'object') : [],
+      notes: typeof w.notes === 'string' ? w.notes.slice(0, 150000) : '',
+      ...(Array.isArray(w.noteSheets) ? { noteSheets: w.noteSheets.slice(0, 20) } : {})
+    };
+  };
+
   const reader = new FileReader();
   reader.onload = async (evt) => {
     try {
-      const imported = JSON.parse(evt.target.result);
-      if (!imported || typeof imported !== 'object') {
+      const imported = safeParseJson(evt.target.result);
+      if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
         alert('Invalid JSON file format.');
         return;
       }
 
-      if (imported.exportType === 'Day' && imported.weekKey) {
+      if (imported.exportType === 'Day' && typeof imported.weekKey === 'string' && ISO_DATE_RE.test(imported.weekKey)) {
         // Merge single Day
         const wKey = imported.weekKey;
         if (!STATE.scheduleData[wKey]) {
           STATE.scheduleData[wKey] = { slots: {}, habits: [], todos: [], notes: '' };
         }
-        Object.assign(STATE.scheduleData[wKey].slots, imported.slots || {});
+        Object.assign(STATE.scheduleData[wKey].slots, sanitizeSlotsMap(imported.slots));
         if (Array.isArray(imported.habits)) {
-          STATE.scheduleData[wKey].habits = (STATE.scheduleData[wKey].habits || []).concat(imported.habits);
+          const cleanHabits = imported.habits.slice(0, 500).filter(h => h && typeof h === 'object');
+          STATE.scheduleData[wKey].habits = (STATE.scheduleData[wKey].habits || []).concat(cleanHabits);
         }
-        alert(`DayFlow data for ${imported.exportDate} imported successfully!`);
+        alert(`DayFlow data for ${String(imported.exportDate || wKey)} imported successfully!`);
 
       } else if (imported.exportType === 'Week' && (imported.exportWeekStart || imported.weekKey)) {
         // Merge single Week
         const wKey = imported.exportWeekStart || imported.weekKey;
-        STATE.scheduleData[wKey] = {
-          slots: imported.slots || {},
-          habits: imported.habits || [],
-          todos: imported.todos || [],
-          notes: imported.notes || ''
-        };
+        if (typeof wKey !== 'string' || !ISO_DATE_RE.test(wKey)) {
+          alert('Invalid week key in backup file.');
+          return;
+        }
+        STATE.scheduleData[wKey] = sanitizeWeekPayload(imported);
         alert(`DayFlow weekly schedule for week ${wKey} imported successfully!`);
 
-      } else if (imported.exportType === 'Month' && imported.weeks) {
+      } else if (imported.exportType === 'Month' && imported.weeks && typeof imported.weeks === 'object') {
         // Merge Month weeks
         Object.entries(imported.weeks).forEach(([wKey, wData]) => {
-          STATE.scheduleData[wKey] = wData;
+          if (ISO_DATE_RE.test(wKey)) {
+            STATE.scheduleData[wKey] = sanitizeWeekPayload(wData);
+          }
         });
-        alert(`DayFlow monthly data for ${imported.exportMonth} imported successfully!`);
+        alert(`DayFlow monthly data for ${String(imported.exportMonth || '')} imported successfully!`);
 
-      } else if (imported.scheduleData && typeof imported.scheduleData === 'object') {
+      } else if (imported.scheduleData && typeof imported.scheduleData === 'object' && !Array.isArray(imported.scheduleData)) {
         // Full user archive format (from Settings page)
-        STATE.scheduleData = imported.scheduleData;
+        const cleanSchedule = {};
+        for (const [wKey, wData] of Object.entries(imported.scheduleData)) {
+          if (ISO_DATE_RE.test(wKey)) {
+            cleanSchedule[wKey] = sanitizeWeekPayload(wData);
+          }
+        }
+        STATE.scheduleData = cleanSchedule;
         alert('DayFlow full database archive imported successfully!');
 
       } else {
         // Legacy raw scheduleData format
-        STATE.scheduleData = imported;
+        const cleanSchedule = {};
+        for (const [wKey, wData] of Object.entries(imported)) {
+          if (ISO_DATE_RE.test(wKey)) {
+            cleanSchedule[wKey] = sanitizeWeekPayload(wData);
+          }
+        }
+        STATE.scheduleData = cleanSchedule;
         alert('DayFlow schedule data imported successfully!');
       }
 
