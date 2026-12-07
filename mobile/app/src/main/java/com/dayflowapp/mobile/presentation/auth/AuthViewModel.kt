@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dayflowapp.mobile.data.repository.AuthRepository
 import com.dayflowapp.mobile.data.repository.HabitRepository
+import com.dayflowapp.mobile.data.repository.RateLimitedException
 import com.dayflowapp.mobile.data.repository.ScheduleRepository
 import com.dayflowapp.mobile.data.repository.TodoRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +24,8 @@ data class AuthUiState(
     val isAuthenticated: Boolean = false,
     val isDemoMode: Boolean = false,
     val userEmail: String? = null,
-    val displayName: String? = null
+    val displayName: String? = null,
+    val forgotPasswordCooldownSec: Int = 0
 )
 
 @HiltViewModel
@@ -35,8 +39,27 @@ class AuthViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
+    private var forgotPasswordCooldownJob: Job? = null
+
     init {
         checkSession()
+        observeSessionRevocation()
+    }
+
+    private fun observeSessionRevocation() {
+        viewModelScope.launch {
+            authRepository.sessionRevokedEvents.collect { event ->
+                // Clear authenticated UI state & show reason; Room offline mutation queue stays intact
+                _uiState.update {
+                    AuthUiState(
+                        isAuthenticated = false,
+                        isDemoMode = false,
+                        errorMessage = event.message,
+                        forgotPasswordCooldownSec = it.forgotPasswordCooldownSec
+                    )
+                }
+            }
+        }
     }
 
     fun checkSession() {
@@ -180,17 +203,21 @@ class AuthViewModel @Inject constructor(
     }
 
     fun forgotPassword(email: String) {
+        if (_uiState.value.forgotPasswordCooldownSec > 0) {
+            return
+        }
         if (email.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Please enter your email address") }
             return
         }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, successMessage = null) }
             val result = authRepository.forgotPassword(email)
             result.fold(
                 onSuccess = { msg ->
                     _uiState.update { it.copy(isLoading = false, successMessage = msg) }
+                    startForgotPasswordCooldown(FORGOT_PASSWORD_COOLDOWN_SECONDS)
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -199,8 +226,26 @@ class AuthViewModel @Inject constructor(
                             errorMessage = error.localizedMessage ?: "Request failed"
                         )
                     }
+                    if (error is RateLimitedException && (error.retryAfterSeconds ?: 0) > 0) {
+                        startForgotPasswordCooldown(error.retryAfterSeconds!!.coerceIn(1, 900))
+                    }
                 }
             )
+        }
+    }
+
+    private fun startForgotPasswordCooldown(seconds: Int) {
+        forgotPasswordCooldownJob?.cancel()
+        if (seconds <= 0) {
+            _uiState.update { it.copy(forgotPasswordCooldownSec = 0) }
+            return
+        }
+        forgotPasswordCooldownJob = viewModelScope.launch {
+            for (remaining in seconds downTo 1) {
+                _uiState.update { it.copy(forgotPasswordCooldownSec = remaining) }
+                delay(1000L)
+            }
+            _uiState.update { it.copy(forgotPasswordCooldownSec = 0) }
         }
     }
 
@@ -212,13 +257,29 @@ class AuthViewModel @Inject constructor(
         _uiState.update { it.copy(errorMessage = null, successMessage = null) }
     }
 
-    fun logout() {
-        authRepository.logout()
+    fun logout(allDevices: Boolean = false) {
+        viewModelScope.launch {
+            authRepository.logout(allDevices = allDevices)
+        }
         _uiState.update {
             AuthUiState(
                 isAuthenticated = false,
                 isDemoMode = false
             )
         }
+    }
+
+    fun markSignedOut(message: String? = null) {
+        _uiState.update {
+            AuthUiState(
+                isAuthenticated = false,
+                isDemoMode = false,
+                successMessage = message
+            )
+        }
+    }
+
+    companion object {
+        const val FORGOT_PASSWORD_COOLDOWN_SECONDS = 60
     }
 }

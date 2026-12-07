@@ -101,7 +101,30 @@ class SyncManager @Inject constructor(
                 is DrainResult.Success -> SyncStatus.IDLE
                 is DrainResult.NetworkError -> SyncStatus.OFFLINE
                 is DrainResult.PartialSuccess -> SyncStatus.IDLE
+                is DrainResult.RateLimited -> {
+                    scheduleRateLimitedRetry(result.retryAfterSeconds)
+                    SyncStatus.IDLE
+                }
+                is DrainResult.PayloadTooLarge -> SyncStatus.ERROR
             }
         }
+    }
+
+    private fun scheduleRateLimitedRetry(retryAfterSeconds: Int?) {
+        val delaySec = (retryAfterSeconds ?: 30).coerceIn(5, 900).toLong()
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val delayedRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(constraints)
+            .setInitialDelay(delaySec, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+
+        workManager.enqueueUniqueWork(
+            SyncWorker.WORK_NAME_ONETIME,
+            ExistingWorkPolicy.REPLACE,
+            delayedRequest
+        )
     }
 }

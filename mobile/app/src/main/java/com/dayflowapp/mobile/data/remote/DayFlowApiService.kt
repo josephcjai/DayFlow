@@ -9,8 +9,10 @@ import com.dayflowapp.mobile.data.model.TemplateUpsertResponse
 import com.dayflowapp.mobile.data.model.CreateTodoRequest
 import com.dayflowapp.mobile.data.model.DeleteSlotRequest
 import com.dayflowapp.mobile.data.model.ChangePasswordRequest
+import com.dayflowapp.mobile.data.model.ChangePasswordResponse
 import com.dayflowapp.mobile.data.model.DeleteAccountRequest
 import com.dayflowapp.mobile.data.model.ForgotPasswordRequest
+import com.dayflowapp.mobile.data.model.LogoutRequest
 import com.dayflowapp.mobile.data.model.HabitLogDto
 import com.dayflowapp.mobile.data.model.LogHabitRequest
 import com.dayflowapp.mobile.data.model.LogHabitResponse
@@ -59,7 +61,10 @@ interface DayFlowApiService {
     suspend fun getCurrentUser(): Response<UserProfileResponse>
 
     @POST("auth/change-password")
-    suspend fun changePassword(@Body request: ChangePasswordRequest): Response<MessageResponse>
+    suspend fun changePassword(@Body request: ChangePasswordRequest): Response<ChangePasswordResponse>
+
+    @POST("auth/logout")
+    suspend fun logout(@Body request: LogoutRequest = LogoutRequest()): Response<MessageResponse>
 
     @POST("auth/forgot-password")
     suspend fun forgotPassword(@Body request: ForgotPasswordRequest): Response<MessageResponse>

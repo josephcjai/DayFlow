@@ -1,21 +1,70 @@
 package com.dayflowapp.mobile.data.remote
 
 import android.content.Context
-import android.os.Build
 import android.content.SharedPreferences
+import android.os.Build
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
-import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 import javax.inject.Singleton
+
+data class SessionRevokedEvent(
+    val statusCode: Int,
+    val message: String
+)
 
 @Singleton
 open class TokenManager @Inject constructor(
     @ApplicationContext private val context: Context?
 ) {
+    private val _sessionRevokedEvents = MutableSharedFlow<SessionRevokedEvent>(extraBufferCapacity = 1)
+    open val sessionRevokedEvents: SharedFlow<SessionRevokedEvent> = _sessionRevokedEvents.asSharedFlow()
+
+    open fun emitSessionRevoked(statusCode: Int, message: String) {
+        _sessionRevokedEvents.tryEmit(SessionRevokedEvent(statusCode, message))
+    }
+
+    private fun createEncryptedPrefs(ctx: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(ctx)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+
+        return EncryptedSharedPreferences.create(
+            ctx,
+            PREFS_FILENAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private fun resetCorruptedKeystoreAndPrefs(ctx: Context) {
+        try {
+            ctx.deleteSharedPreferences(PREFS_FILENAME)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to delete corrupted encrypted prefs file", e)
+        }
+        try {
+            val keyStore = KeyStore.getInstance("AndroidKeyStore")
+            keyStore.load(null)
+            if (keyStore.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                keyStore.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to delete corrupted AndroidKeyStore master key alias", e)
+        }
+    }
+
     private val prefs: SharedPreferences by lazy {
         val ctx = context ?: throw IllegalStateException("Context required for SharedPreferences")
         val isEmulator = Build.FINGERPRINT.startsWith("generic") ||
@@ -31,21 +80,24 @@ open class TokenManager @Inject constructor(
             return@lazy ctx.getSharedPreferences(FALLBACK_PREFS, Context.MODE_PRIVATE)
         }
 
+        // Release on physical device: remove any legacy plaintext fallback file if present
         try {
-            val masterKey = MasterKey.Builder(ctx)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
+            ctx.deleteSharedPreferences(FALLBACK_PREFS)
+        } catch (_: Exception) {}
 
-            EncryptedSharedPreferences.create(
-                ctx,
-                PREFS_FILENAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
+        try {
+            createEncryptedPrefs(ctx)
         } catch (e: Exception) {
-            // Fallback for emulators or devices without Keystore support in dev
-            ctx.getSharedPreferences(FALLBACK_PREFS, Context.MODE_PRIVATE)
+            Log.e(TAG, "EncryptedSharedPreferences init failed; resetting corrupted Keystore entry and retrying", e)
+            resetCorruptedKeystoreAndPrefs(ctx)
+            try {
+                createEncryptedPrefs(ctx)
+            } catch (retryErr: Exception) {
+                // Never fall back to plaintext SharedPreferences on disk in release builds.
+                // Use volatile in-memory storage so JWTs are never persisted unencrypted.
+                Log.e(TAG, "EncryptedSharedPreferences recovery failed; falling back to volatile in-memory prefs (re-auth required on restart)", retryErr)
+                InMemorySharedPreferences()
+            }
         }
     }
 
@@ -169,6 +221,7 @@ open class TokenManager @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "TokenManager"
         private const val KEY_NOTIF_ENABLED = "notif_enabled"
         private const val KEY_NOTIF_ACTIVE_WINDOW = "notif_active_window"
         private const val KEY_NOTIF_START_HOUR = "notif_start_hour"
@@ -279,4 +332,94 @@ open class TokenManager @Inject constructor(
         _timelineEndHourFlow.value = clampedEnd
     }
 
+}
+
+/**
+ * Process-local volatile SharedPreferences fallback used ONLY if Android Keystore fails
+ * unrecoverably on a release physical device, guaranteeing JWTs are never written to plaintext disk.
+ */
+internal class InMemorySharedPreferences : SharedPreferences {
+    private val values = ConcurrentHashMap<String, Any>()
+
+    override fun getAll(): MutableMap<String, *> = HashMap(values)
+
+    override fun getString(key: String?, defValue: String?): String? =
+        if (key == null) defValue else (values[key] as? String) ?: defValue
+
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+        if (key == null) defValues else (values[key] as? Set<String>)?.toMutableSet() ?: defValues
+
+    override fun getInt(key: String?, defValue: Int): Int =
+        if (key == null) defValue else (values[key] as? Int) ?: defValue
+
+    override fun getLong(key: String?, defValue: Long): Long =
+        if (key == null) defValue else (values[key] as? Long) ?: defValue
+
+    override fun getFloat(key: String?, defValue: Float): Float =
+        if (key == null) defValue else (values[key] as? Float) ?: defValue
+
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+        if (key == null) defValue else (values[key] as? Boolean) ?: defValue
+
+    override fun contains(key: String?): Boolean = key != null && values.containsKey(key)
+
+    override fun edit(): SharedPreferences.Editor = InMemoryEditor(values)
+
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+
+    private class InMemoryEditor(
+        private val target: ConcurrentHashMap<String, Any>
+    ) : SharedPreferences.Editor {
+        private val pending = HashMap<String, Any?>()
+        private var clearAll = false
+
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+
+        override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = values?.toSet()
+        }
+
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+
+        override fun remove(key: String?): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = null
+        }
+
+        override fun clear(): SharedPreferences.Editor = apply {
+            clearAll = true
+        }
+
+        override fun commit(): Boolean {
+            apply()
+            return true
+        }
+
+        override fun apply() {
+            if (clearAll) {
+                target.clear()
+            }
+            for ((k, v) in pending) {
+                if (v == null) target.remove(k) else target[k] = v
+            }
+        }
+    }
 }

@@ -9,6 +9,7 @@ import com.dayflowapp.mobile.data.remote.DayFlowApiService
 import com.dayflowapp.mobile.data.remote.TokenManager
 import com.dayflowapp.mobile.domain.model.Category
 import com.dayflowapp.mobile.domain.model.CategoryItem
+import com.dayflowapp.mobile.domain.util.CategoryColorValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -87,11 +88,12 @@ class CategoryRepositoryImpl @Inject constructor(
         val existing = categoryDao.getActiveCategoriesSync()
         val newOrder = existing.size
         val tempId = UUID.randomUUID().toString()
+        val normalizedColor = CategoryColorValidator.normalizeToHex6(color)
 
         val entity = CategoryEntity(
             id = tempId,
             name = name.trim(),
-            color = color,
+            color = normalizedColor,
             icon = icon,
             isProductive = isProductive,
             isSystem = false,
@@ -110,7 +112,7 @@ class CategoryRepositoryImpl @Inject constructor(
         val request = CategoryDto(
             id = tempId,
             name = name.trim(),
-            color = color,
+            color = normalizedColor,
             icon = icon,
             isProductive = isProductive,
             isSystem = false,

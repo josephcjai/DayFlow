@@ -6,6 +6,7 @@ import com.dayflowapp.mobile.data.local.TodoEntity
 import com.dayflowapp.mobile.data.remote.TokenManager
 import com.dayflowapp.mobile.data.repository.CategoryRepository
 import com.dayflowapp.mobile.data.repository.TodoRepository
+import com.dayflowapp.mobile.data.sync.MutationDrainer
 import com.dayflowapp.mobile.domain.model.CategoryItem
 import com.dayflowapp.mobile.domain.model.DefaultNoteSheets
 import com.dayflowapp.mobile.domain.model.NoteSheet
@@ -40,8 +41,14 @@ class TodosViewModel @Inject constructor(
     private val categoryRepository: CategoryRepository,
     private val toggleTodoUseCase: ToggleTodoUseCase,
     private val scheduleTodoToGridUseCase: ScheduleTodoToGridUseCase,
-    private val tokenManager: TokenManager
+    private val tokenManager: TokenManager,
+    private val mutationDrainer: MutationDrainer
 ) : ViewModel() {
+
+    companion object {
+        const val MAX_SHEET_CHARS = 50_000
+        const val WARN_SHEET_CHARS = 45_000
+    }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -117,12 +124,23 @@ class TodosViewModel @Inject constructor(
     private val _notesSaveStatus = MutableStateFlow(NotesSaveStatus.SAVED)
     val notesSaveStatus: StateFlow<NotesSaveStatus> = _notesSaveStatus.asStateFlow()
 
+    private val _notesErrorMessage = MutableStateFlow<String?>(null)
+    val notesErrorMessage: StateFlow<String?> = _notesErrorMessage.asStateFlow()
+
     private var autoSaveJob: Job? = null
 
     init {
         viewModelScope.launch {
             categoryRepository.refreshCategories()
             todoRepository.refreshTodos(_currentWeekStart.value)
+        }
+
+        // Surface background HTTP 413 payload-size rejections from MutationDrainer
+        viewModelScope.launch {
+            mutationDrainer.payloadTooLargeEvents.collect { errorMsg ->
+                _notesErrorMessage.value = errorMsg
+                _notesSaveStatus.value = NotesSaveStatus.UNSAVED
+            }
         }
 
         // When repository notes update, ensure Weekly Journal has content
@@ -221,9 +239,16 @@ class TodosViewModel @Inject constructor(
         _notesSaveStatus.value = NotesSaveStatus.SAVED
     }
 
+    fun clearNotesError() {
+        _notesErrorMessage.value = null
+    }
+
     fun updateSheetContent(text: String, currentDate: LocalDate = _selectedDate.value) {
         _activeContent.value = text
         _notesSaveStatus.value = NotesSaveStatus.UNSAVED
+        if (text.length <= MAX_SHEET_CHARS) {
+            _notesErrorMessage.value = null
+        }
 
         // Update local sheet in-memory
         val currentSheets = _noteSheets.value.toMutableList()
@@ -254,16 +279,40 @@ class TodosViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                // 1. Persist noteSheets to TokenManager
-                val encoded = json.encodeToString(_noteSheets.value)
+                val sheetsSnapshot = _noteSheets.value
+                // 1. Always persist noteSheets locally so no user edits are lost
+                val encoded = json.encodeToString(sheetsSnapshot)
                 tokenManager.saveNoteSheetsJson(_currentWeekStart.value, encoded)
 
-                // 2. Persist journal content to repository
-                val journalSheet = _noteSheets.value.find { it.id == "journal" }
-                val journalContent = journalSheet?.content ?: _activeContent.value
-                todoRepository.saveNotes(_currentWeekStart.value, journalContent)
+                // 2. Client-side 50,000-char guard before cloud sync (matches backend 413 limit)
+                val oversizedSheet = sheetsSnapshot.firstOrNull { sheet ->
+                    sheet.content.length > MAX_SHEET_CHARS ||
+                        sheet.dailyContent.values.any { it.length > MAX_SHEET_CHARS }
+                }
+                if (oversizedSheet != null) {
+                    _notesSaveStatus.value = NotesSaveStatus.UNSAVED
+                    _notesErrorMessage.value =
+                        "Note sheet \"${oversizedSheet.title}\" exceeds the 50,000-character limit. Please shorten it or split into a new sheet."
+                    return@launch
+                }
 
-                _notesSaveStatus.value = NotesSaveStatus.SAVED
+                // 3. Persist noteSheets to backend without duplicating legacy `notes` string
+                val result = todoRepository.saveNotes(
+                    weekStart = _currentWeekStart.value,
+                    notes = "",
+                    noteSheets = sheetsSnapshot
+                )
+                result.fold(
+                    onSuccess = {
+                        _notesErrorMessage.value = null
+                        _notesSaveStatus.value = NotesSaveStatus.SAVED
+                    },
+                    onFailure = { error ->
+                        _notesSaveStatus.value = NotesSaveStatus.UNSAVED
+                        _notesErrorMessage.value = error.message
+                            ?: "Could not sync notes. Please shorten or split into a new sheet."
+                    }
+                )
             } catch (e: Exception) {
                 _notesSaveStatus.value = NotesSaveStatus.UNSAVED
             }

@@ -73,6 +73,7 @@ fun TodosScreen(
     val activeSheetId by viewModel.activeSheetId.collectAsState()
     val activeContent by viewModel.activeContent.collectAsState()
     val notesSaveStatus by viewModel.notesSaveStatus.collectAsState()
+    val notesErrorMessage by viewModel.notesErrorMessage.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0: Todos, 1: Strategy Notes
     var newTodoTitle by remember { mutableStateOf("") }
@@ -96,6 +97,16 @@ fun TodosScreen(
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(notesErrorMessage) {
+        val err = notesErrorMessage
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(
+                message = err,
+                duration = SnackbarDuration.Long
+            )
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -781,6 +792,70 @@ fun TodosScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                         }
 
+                        // Warning Banner when over 50,000-char limit or HTTP 413 error occurs
+                        val activeCharCount = activeContent.length
+                        val isOverCharLimit = activeCharCount > TodosViewModel.MAX_SHEET_CHARS
+                        if (isOverCharLimit || !notesErrorMessage.isNullOrBlank()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                color = StatusMissed.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StatusMissed.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = "Size Limit Warning",
+                                        tint = StatusMissed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = notesErrorMessage
+                                            ?: "This note exceeds the 50,000-character cloud limit (${String.format(Locale.US, "%,d", activeCharCount)} / 50,000). Shorten it or split into a new sheet.",
+                                        color = StatusMissed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 15.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        modifier = Modifier.clickable { showAddSheetDialog = true },
+                                        color = StatusMissed.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "+ New Sheet",
+                                            color = StatusMissed,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    if (!isOverCharLimit) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        IconButton(
+                                            onClick = { viewModel.clearNotesError() },
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Dismiss",
+                                                tint = StatusMissed,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Main Content Area: Editor vs Preview
                         Box(
                             modifier = Modifier
@@ -830,24 +905,37 @@ fun TodosScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Footer: Live Metrics & Hint
+                        // Footer: Live Metrics & 50,000-Char Counter (Amber >= 45k, Red > 50k)
                         val words = activeContent.trim().split(Regex("\\s+")).count { it.isNotBlank() }
                         val chars = activeContent.length
+                        val formattedChars = String.format(Locale.US, "%,d", chars)
+                        val counterColor = when {
+                            chars > TodosViewModel.MAX_SHEET_CHARS -> StatusMissed
+                            chars >= TodosViewModel.WARN_SHEET_CHARS -> Color(0xFFF59E0B)
+                            else -> DayFlowPrimary
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "💡 Tip: Switch to Preview to view rendered checklist & code",
+                                text = when {
+                                    chars > TodosViewModel.MAX_SHEET_CHARS -> "⚠️ Limit exceeded — split into a new sheet"
+                                    chars >= TodosViewModel.WARN_SHEET_CHARS -> "⚠️ Approaching 50,000-char sheet limit"
+                                    else -> "💡 Tip: Switch to Preview to view rendered checklist & code"
+                                },
                                 fontSize = 10.sp,
-                                color = TextMuted
+                                color = if (chars >= TodosViewModel.WARN_SHEET_CHARS) counterColor else TextMuted,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$words words • $chars chars",
+                                text = "$words words • $formattedChars / 50,000 chars",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = DayFlowPrimary
+                                color = counterColor
                             )
                         }
                     }

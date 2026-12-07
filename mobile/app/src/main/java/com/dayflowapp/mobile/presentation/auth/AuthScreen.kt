@@ -397,7 +397,11 @@ fun AuthScreen(
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "Forgot password?",
+                                    text = if (uiState.forgotPasswordCooldownSec > 0) {
+                                        "Forgot password? (Resend in ${uiState.forgotPasswordCooldownSec}s)"
+                                    } else {
+                                        "Forgot password?"
+                                    },
                                     color = DayFlowPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -652,21 +656,38 @@ fun AuthScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = customTextFieldColors()
                         )
+                        if (uiState.forgotPasswordCooldownSec > 0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Reset link already sent. Resend available in ${uiState.forgotPasswordCooldownSec}s.",
+                                fontSize = 12.sp,
+                                color = DayFlowPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 },
                 confirmButton = {
+                    val cooldownActive = uiState.forgotPasswordCooldownSec > 0
                     Button(
                         onClick = {
-                            if (resetEmail.isNotBlank()) {
+                            if (resetEmail.isNotBlank() && !cooldownActive) {
                                 viewModel.forgotPassword(resetEmail)
                                 showForgotPasswordDialog = false
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = DayFlowPrimary),
                         shape = RoundedCornerShape(10.dp),
-                        enabled = resetEmail.isNotBlank() && !uiState.isLoading
+                        enabled = resetEmail.isNotBlank() && !uiState.isLoading && !cooldownActive
                     ) {
-                        Text("Send Reset Link", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (cooldownActive) {
+                                "Resend in ${uiState.forgotPasswordCooldownSec}s"
+                            } else {
+                                "Send Reset Link"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 dismissButton = {

@@ -152,6 +152,17 @@ class MainActivity : FragmentActivity() {
                         val scheduleViewModel: ScheduleViewModel = hiltViewModel()
                         val habitsViewModel: HabitsViewModel = hiltViewModel()
                         val todosViewModel: TodosViewModel = hiltViewModel()
+                        val dashboardContext = LocalContext.current
+
+                        // Route back to AuthScreen automatically when session is revoked (401/403)
+                        LaunchedEffect(authState.isAuthenticated) {
+                            if (!authState.isAuthenticated) {
+                                SlotNotificationScheduler.cancelReminder(dashboardContext)
+                                navController.navigate(Screen.Auth.route) {
+                                    popUpTo(Screen.Dashboard.route) { inclusive = true }
+                                }
+                            }
+                        }
 
                         DashboardScreen(
                             authViewModel = authViewModel,
@@ -160,6 +171,12 @@ class MainActivity : FragmentActivity() {
                             todosViewModel = todosViewModel,
                             onLogout = {
                                 authViewModel.logout()
+                                navController.navigate(Screen.Auth.route) {
+                                    popUpTo(Screen.Dashboard.route) { inclusive = true }
+                                }
+                            },
+                            onSessionAlreadyCleared = {
+                                authViewModel.markSignedOut()
                                 navController.navigate(Screen.Auth.route) {
                                     popUpTo(Screen.Dashboard.route) { inclusive = true }
                                 }
@@ -178,7 +195,8 @@ fun DashboardScreen(
     scheduleViewModel: ScheduleViewModel,
     habitsViewModel: HabitsViewModel,
     todosViewModel: TodosViewModel,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onSessionAlreadyCleared: () -> Unit = onLogout
 ) {
     val authState by authViewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -197,7 +215,11 @@ fun DashboardScreen(
     // Request notification permission and start slot boundary scheduler
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        if (granted && settingsState.notificationsEnabled) {
+            SlotNotificationScheduler.scheduleNextReminder(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -205,7 +227,9 @@ fun DashboardScreen(
                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        SlotNotificationScheduler.scheduleNextReminder(context)
+        if (settingsState.notificationsEnabled) {
+            SlotNotificationScheduler.scheduleNextReminder(context)
+        }
 
         // Trigger biometric prompt on entry if Biometric App Lock is enabled in Settings
         if (isBiometricLockEnabled && hasBiometrics && !isUnlocked && activity != null) {
@@ -640,7 +664,7 @@ fun DashboardScreen(
             onAccountDeleted = {
                 showSettingsSheet = false
                 SlotNotificationScheduler.cancelReminder(context)
-                onLogout()
+                onSessionAlreadyCleared()
             }
         )
     }

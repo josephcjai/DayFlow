@@ -58,9 +58,20 @@ class SyncWorker(
         val todoRepo = hiltEntryPoint.todoRepository()
 
         val drainResult = mutationDrainer.drain()
-        if (drainResult is DrainResult.NetworkError) {
-            Log.w(TAG, "Network error draining mutations. Scheduling retry.")
-            return Result.retry()
+        when (drainResult) {
+            is DrainResult.NetworkError,
+            is DrainResult.PartialSuccess -> {
+                Log.w(TAG, "Network/transient error draining mutations. Scheduling retry.")
+                return Result.retry()
+            }
+            is DrainResult.RateLimited -> {
+                Log.w(TAG, "Rate limited (HTTP 429) while draining mutations (retryAfter=${drainResult.retryAfterSeconds}s). Scheduling WorkManager backoff retry.")
+                return Result.retry()
+            }
+            is DrainResult.PayloadTooLarge -> {
+                Log.w(TAG, "Non-retryable HTTP 413 payload error during drain: ${drainResult.errorMessage}")
+            }
+            is DrainResult.Success -> Unit
         }
 
         val currentWeekStart = DateTimeUtils.getWeekKey(LocalDate.now())

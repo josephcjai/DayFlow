@@ -28,15 +28,15 @@ The backend API and web client have been hardened across authentication, email d
 
 | # | Priority | Audit ID | Component / File(s) | Required Mobile Change | Status |
 |---|---|---|---|---|:---:|
-| **1** | **High** | **C1** | `AuthViewModel.kt`, `AuthScreen.kt` | Add 60-second resend cooldown timer on Forgot Password button (`Resend available in Xs`) and display `429` rate-limit errors cleanly. | `[ ]` |
-| **2** | **High** | **M6-a** | `DayFlowApiService.kt`, `DtoModels.kt`, `AuthRepository.kt` | Fix `changePassword()` response parsing to capture and persist the new `token` returned by `POST /api/auth/change-password`. | `[ ]` |
-| **3** | **High** | **M6-b** | `AuthInterceptor.kt` | Handle HTTP `403` (account suspended) in addition to `401` so suspended users are cleanly logged out instead of stuck in a retry loop. | `[ ]` |
-| **4** | **Medium** | **M2** | `DayFlowApiService.kt`, `AuthRepository.kt` | Call `POST /api/auth/logout` (with `{ allDevices: false }`) before clearing local token on Sign Out; optionally add "Sign Out All Devices" (`allDevices: true`) in Settings. | `[ ]` |
-| **5** | **Medium** | **M6-c** | `AndroidManifest.xml`, `backup_rules.xml`, `data_extraction_rules.xml` | Set `android:allowBackup="false"` so unencrypted Room DB & fallback SharedPreferences are not copied to Google Drive / ADB backups. | `[ ]` |
-| **6** | **Medium** | **M6-d** | `AndroidManifest.xml`, `SlotAlertReceiver.kt` | Restrict `SlotAlertReceiver` export: split `BOOT_COMPLETED` receiver from internal `ACTION_SLOT_REMINDER` receiver (`android:exported="false"`) and validate `intent.action` inside `onReceive()`. | `[ ]` |
-| **7** | **Medium** | **M6-e** | `TokenManager.kt` | Remove silent plaintext `SharedPreferences` fallback for JWT storage in release builds (`!BuildConfig.DEBUG && !isEmulator`); fail safely or prompt re-auth if Android Keystore is unavailable. | `[ ]` |
-| **8** | **Medium** | **H1 / H3** | `MutationDrainer.kt`, `SettingsBottomSheet.kt` | Ensure `MutationDrainer` treats HTTP `429` as a transient retryable error (respecting `Retry-After`, never dropping queued mutations), and ensure custom category color always submits 6-digit `#RRGGBB` hex. | `[ ]` |
-| **9** | **Medium** | **H1 (UX)** | `TodosScreen.kt`, `TodosViewModel.kt`, `TodoRepository.kt`, `MutationDrainer.kt` | Show live `X / 50,000 chars` counter & warning in Notes editor (amber ≥ 45k, red > 50k); handle HTTP `413 Payload Too Large` clearly without infinite retries; avoid duplicating `notes` alongside `noteSheets` in `SaveNotesRequest`. | `[ ]` |
+| **1** | **High** | **C1** | `AuthViewModel.kt`, `AuthScreen.kt` | Add 60-second resend cooldown timer on Forgot Password button (`Resend available in Xs`) and display `429` rate-limit errors cleanly. | `[x]` |
+| **2** | **High** | **M6-a** | `DayFlowApiService.kt`, `DtoModels.kt`, `AuthRepository.kt` | Fix `changePassword()` response parsing to capture and persist the new `token` returned by `POST /api/auth/change-password`. | `[x]` |
+| **3** | **High** | **M6-b** | `AuthInterceptor.kt` | Handle HTTP `403` (account suspended) in addition to `401` so suspended users are cleanly logged out instead of stuck in a retry loop. | `[x]` |
+| **4** | **Medium** | **M2** | `DayFlowApiService.kt`, `AuthRepository.kt` | Call `POST /api/auth/logout` (with `{ allDevices: false }`) before clearing local token on Sign Out; optionally add "Sign Out All Devices" (`allDevices: true`) in Settings. | `[x]` |
+| **5** | **Medium** | **M6-c** | `AndroidManifest.xml`, `backup_rules.xml`, `data_extraction_rules.xml` | Set `android:allowBackup="false"` so unencrypted Room DB & fallback SharedPreferences are not copied to Google Drive / ADB backups. | `[x]` |
+| **6** | **Medium** | **M6-d** | `AndroidManifest.xml`, `SlotAlertReceiver.kt` | Restrict `SlotAlertReceiver` export: split `BOOT_COMPLETED` receiver from internal `ACTION_SLOT_REMINDER` receiver (`android:exported="false"`) and validate `intent.action` inside `onReceive()`. | `[x]` |
+| **7** | **Medium** | **M6-e** | `TokenManager.kt` | Remove silent plaintext `SharedPreferences` fallback for JWT storage in release builds (`!BuildConfig.DEBUG && !isEmulator`); fail safely or prompt re-auth if Android Keystore is unavailable. | `[x]` |
+| **8** | **Medium** | **H1 / H3** | `MutationDrainer.kt`, `SettingsBottomSheet.kt` | Ensure `MutationDrainer` treats HTTP `429` as a transient retryable error (respecting `Retry-After`, never dropping queued mutations), and ensure custom category color always submits 6-digit `#RRGGBB` hex. | `[x]` |
+| **9** | **Medium** | **H1 (UX)** | `TodosScreen.kt`, `TodosViewModel.kt`, `TodoRepository.kt`, `MutationDrainer.kt` | Show live `X / 50,000 chars` counter & warning in Notes editor (amber ≥ 45k, red > 50k); handle HTTP `413 Payload Too Large` clearly without infinite retries; avoid duplicating `notes` alongside `noteSheets` in `SaveNotesRequest`. | `[x]` |
 
 ---
 

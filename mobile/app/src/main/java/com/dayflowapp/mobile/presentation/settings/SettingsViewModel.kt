@@ -235,6 +235,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun logoutAllDevices(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            authRepository.logout(allDevices = true)
+            _uiState.value = _uiState.value.copy(isLoading = false)
+            onComplete()
+        }
+    }
+
     fun clearStatusMessage() {
         _uiState.value = _uiState.value.copy(statusMessage = null, errorMessage = null)
     }

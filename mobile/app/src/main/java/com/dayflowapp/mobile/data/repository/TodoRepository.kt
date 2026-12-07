@@ -11,15 +11,19 @@ import com.dayflowapp.mobile.data.model.SaveNotesRequest
 import com.dayflowapp.mobile.data.model.UpdateTodoRequest
 import com.dayflowapp.mobile.data.remote.DayFlowApiService
 import com.dayflowapp.mobile.data.remote.TokenManager
+import com.dayflowapp.mobile.domain.model.NoteSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONObject
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+
+class PayloadTooLargeException(message: String) : Exception(message)
 
 interface TodoRepository {
     fun getTodos(weekStart: String): Flow<List<TodoEntity>>
@@ -29,7 +33,7 @@ interface TodoRepository {
     suspend fun updateScheduledSlot(id: String, slotKey: String?): Result<Unit>
     suspend fun toggleTodo(id: String, isCompleted: Boolean): Result<Unit>
     suspend fun deleteTodo(id: String): Result<Unit>
-    suspend fun saveNotes(weekStart: String, notes: String): Result<Unit>
+    suspend fun saveNotes(weekStart: String, notes: String, noteSheets: List<NoteSheet>? = null): Result<Unit>
     suspend fun seedDemoTodos(weekStart: String)
 }
 
@@ -79,6 +83,12 @@ class TodoRepositoryImpl @Inject constructor(
                             isSyncPending = false
                         )
                     )
+                }
+                if (!data.noteSheets.isNullOrEmpty() && tokenManager.getNoteSheetsJson(weekStart).isNullOrBlank()) {
+                    try {
+                        tokenManager.saveNoteSheetsJson(weekStart, json.encodeToString(data.noteSheets))
+                    } catch (_: Exception) {
+                    }
                 }
                 Result.success(Unit)
             } else {
@@ -178,11 +188,16 @@ class TodoRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun saveNotes(weekStart: String, notes: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun saveNotes(
+        weekStart: String,
+        notes: String,
+        noteSheets: List<NoteSheet>?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val localJournalText = noteSheets?.find { it.id == "journal" }?.content ?: notes
         weeklyNotesDao.upsertNotes(
             WeeklyNotesEntity(
                 weekStart = weekStart,
-                notes = notes,
+                notes = localJournalText,
                 isSyncPending = true
             )
         )
@@ -191,31 +206,62 @@ class TodoRepositoryImpl @Inject constructor(
             weeklyNotesDao.upsertNotes(
                 WeeklyNotesEntity(
                     weekStart = weekStart,
-                    notes = notes,
+                    notes = localJournalText,
                     isSyncPending = false
                 )
             )
             return@withContext Result.success(Unit)
         }
 
-        val request = SaveNotesRequest(weekStart = weekStart, notes = notes)
+        // H1 UX: Avoid duplicating primary journal text inside `notes` when `noteSheets` is provided
+        val request = if (!noteSheets.isNullOrEmpty()) {
+            SaveNotesRequest(weekStart = weekStart, notes = null, noteSheets = noteSheets)
+        } else {
+            SaveNotesRequest(weekStart = weekStart, notes = notes, noteSheets = null)
+        }
+
         try {
             val response = apiService.saveNotes(request)
             if (response.isSuccessful) {
                 weeklyNotesDao.upsertNotes(
                     WeeklyNotesEntity(
                         weekStart = weekStart,
-                        notes = notes,
+                        notes = localJournalText,
                         isSyncPending = false
                     )
                 )
+                Result.success(Unit)
+            } else if (response.code() == 413) {
+                // Non-retryable payload size rejection: do NOT enqueue in MutationQueue
+                val serverErr = parseErrorMessage(
+                    response.errorBody()?.string(),
+                    "Note exceeds the 50,000-character or 150 KB weekly limit. Please shorten it or split into a new sheet."
+                )
+                Result.failure(PayloadTooLargeException(serverErr))
             } else {
                 enqueueMutation("todos/notes", "POST", json.encodeToString(request))
+                Result.success(Unit)
             }
-            Result.success(Unit)
         } catch (e: Exception) {
             enqueueMutation("todos/notes", "POST", json.encodeToString(request))
             Result.success(Unit)
+        }
+    }
+
+    private fun parseErrorMessage(rawError: String?, fallback: String): String {
+        if (rawError.isNullOrBlank()) return fallback
+        return try {
+            val trimmed = rawError.trim()
+            if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                val obj = JSONObject(trimmed)
+                when {
+                    obj.has("error") -> obj.optString("error").takeIf { it.isNotBlank() } ?: fallback
+                    obj.has("message") -> obj.optString("message").takeIf { it.isNotBlank() } ?: fallback
+                    else -> fallback
+                }
+            } else trimmed
+        } catch (_: Exception) {
+            fallback
         }
     }
 

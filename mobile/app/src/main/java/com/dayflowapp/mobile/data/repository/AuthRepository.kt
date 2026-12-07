@@ -1,18 +1,27 @@
 package com.dayflowapp.mobile.data.repository
 
 import com.dayflowapp.mobile.data.model.LoginRequest
+import com.dayflowapp.mobile.data.model.LogoutRequest
 import com.dayflowapp.mobile.data.model.RegisterRequest
 import com.dayflowapp.mobile.data.model.UserDto
 import com.dayflowapp.mobile.data.remote.DayFlowApiService
+import com.dayflowapp.mobile.data.remote.SessionRevokedEvent
 import com.dayflowapp.mobile.data.remote.TokenManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.dayflowapp.mobile.data.local.DayFlowDatabase
 
+class RateLimitedException(
+    message: String,
+    val retryAfterSeconds: Int? = null
+) : Exception(message)
+
 interface AuthRepository {
+    val sessionRevokedEvents: SharedFlow<SessionRevokedEvent>
     suspend fun login(email: String, password: String): Result<UserDto>
     suspend fun googleLogin(credential: String): Result<UserDto>
     suspend fun getGoogleClientId(): String
@@ -25,15 +34,33 @@ interface AuthRepository {
     fun isLoggedIn(): Boolean
     fun isDemoMode(): Boolean
     fun enableDemoMode()
-    fun logout()
+    suspend fun logout(allDevices: Boolean = false)
 }
 
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val apiService: DayFlowApiService,
     private val tokenManager: TokenManager,
-    private val database: DayFlowDatabase
+    private val database: DayFlowDatabase?
 ) : AuthRepository {
+    override val sessionRevokedEvents: SharedFlow<SessionRevokedEvent>
+        get() = tokenManager.sessionRevokedEvents
+
+    private fun parseRetryAfterSeconds(rawError: String?, retryAfterHeader: String?): Int? {
+        retryAfterHeader?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+        if (rawError.isNullOrBlank()) return null
+        return try {
+            val trimmed = rawError.trim()
+            if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                val obj = org.json.JSONObject(trimmed)
+                if (obj.has("retryAfterSeconds")) {
+                    obj.optInt("retryAfterSeconds", 0).takeIf { it > 0 }
+                } else null
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
     private fun parseErrorMessage(rawError: String?, fallback: String): String {
         if (rawError.isNullOrBlank()) return fallback
         return try {
@@ -177,7 +204,11 @@ class AuthRepositoryImpl @Inject constructor(
                 )
             )
             if (response.isSuccessful) {
-                Result.success(response.body()?.message ?: "Password updated successfully!")
+                val body = response.body()
+                body?.token?.takeIf { it.isNotBlank() }?.let { freshToken ->
+                    tokenManager.saveToken(freshToken)
+                }
+                Result.success(body?.message?.ifBlank { null } ?: "Password updated successfully!")
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), "Failed to change password (${response.code()})")
                 Result.failure(Exception(errorMsg))
@@ -193,8 +224,14 @@ class AuthRepositoryImpl @Inject constructor(
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!.message)
             } else {
-                val errorMsg = parseErrorMessage(response.errorBody()?.string(), "Password reset request failed")
-                Result.failure(Exception(errorMsg))
+                val rawErr = response.errorBody()?.string()
+                val errorMsg = parseErrorMessage(rawErr, "Password reset request failed")
+                if (response.code() == 429) {
+                    val retryAfter = parseRetryAfterSeconds(rawErr, response.headers()["Retry-After"])
+                    Result.failure(RateLimitedException(errorMsg, retryAfter))
+                } else {
+                    Result.failure(Exception(errorMsg))
+                }
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -224,7 +261,7 @@ class AuthRepositoryImpl @Inject constructor(
         confirmation: String?
     ): Result<String> = withContext(Dispatchers.IO) {
         if (tokenManager.isDemoMode()) {
-            logout()
+            clearLocalSession()
             return@withContext Result.success("Demo account session cleared.")
         }
         try {
@@ -236,7 +273,7 @@ class AuthRepositoryImpl @Inject constructor(
             )
             if (response.isSuccessful) {
                 val msg = response.body()?.message ?: "Account permanently deleted."
-                logout()
+                clearLocalSession()
                 Result.success(msg)
             } else {
                 val errorMsg = parseErrorMessage(response.errorBody()?.string(), "Failed to delete account (${response.code()})")
@@ -247,11 +284,28 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun logout() {
+    override suspend fun logout(allDevices: Boolean) = withContext(Dispatchers.IO) {
+        val hasActiveSession = !tokenManager.getToken().isNullOrBlank() && !tokenManager.isDemoMode()
+        if (hasActiveSession) {
+            try {
+                // Best-effort server-side JWT revocation with short timeout before clearing local token
+                withTimeoutOrNull(2500L) {
+                    apiService.logout(LogoutRequest(allDevices = allDevices))
+                }
+            } catch (_: Exception) {
+                // Never block local logout when offline or unreachable
+            }
+        }
+        clearLocalSession()
+    }
+
+    private fun clearLocalSession() {
         tokenManager.clearToken()
         tokenManager.setDemoMode(false)
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            database.clearAllTables()
+        try {
+            database?.clearAllTables()
+        } catch (_: Exception) {
+            // Safe guard for unit tests or closed DB states
         }
     }
 }

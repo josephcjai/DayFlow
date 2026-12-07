@@ -12,7 +12,7 @@
 
     <application
         android:name=".DayFlowApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -45,9 +45,16 @@
 
         <receiver
             android:name=".notification.SlotAlertReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.dayflowapp.mobile.ACTION_SLOT_REMINDER" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".notification.BootCompletedReceiver"
+            android:exported="true">
+            <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>

@@ -4,8 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import com.dayflowapp.mobile.notification.SlotNotificationScheduler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.dayflowapp.mobile.domain.model.CategoryItem
+import com.dayflowapp.mobile.domain.util.CategoryColorValidator
 import com.dayflowapp.mobile.presentation.theme.DayFlowPrimary
 import com.dayflowapp.mobile.presentation.theme.DayFlowSecondary
 import com.dayflowapp.mobile.presentation.theme.StatusDone
@@ -111,8 +120,27 @@ fun SettingsBottomSheet(
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showRestoreDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showSignOutAllDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var exportSuccessSummary by remember { mutableStateOf<String?>(null) }
+
+    var hasNotifPermission by remember { mutableStateOf(SlotNotificationScheduler.hasNotificationPermission(context)) }
+    var canScheduleExactAlarms by remember { mutableStateOf(SlotNotificationScheduler.canScheduleExactAlarms(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, state.notificationsEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = SlotNotificationScheduler.hasNotificationPermission(context)
+                canScheduleExactAlarms = SlotNotificationScheduler.canScheduleExactAlarms(context)
+                if (state.notificationsEnabled && hasNotifPermission) {
+                    SlotNotificationScheduler.scheduleNextReminder(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -276,10 +304,90 @@ fun SettingsBottomSheet(
                 Column(modifier = Modifier.padding(16.dp)) {
                     SettingsToggleRow(
                         title = "Slot Boundary Reminders",
-                        subtitle = "Alert 5 minutes before focus slot ends",
+                        subtitle = if (state.notificationsEnabled) {
+                            "Alert 5 min before slot ends (next: ${SlotNotificationScheduler.nextReminderLabel(state.timeFormat == "24h")})"
+                        } else {
+                            "Alert 5 minutes before focus slot ends"
+                        },
                         checked = state.notificationsEnabled,
-                        onCheckedChange = { viewModel.setNotificationsEnabled(it) }
+                        onCheckedChange = { enabled ->
+                            viewModel.setNotificationsEnabled(enabled)
+                            if (enabled) {
+                                SlotNotificationScheduler.scheduleNextReminder(context)
+                            } else {
+                                SlotNotificationScheduler.cancelReminder(context)
+                            }
+                        }
                     )
+
+                    // OS Permission Warnings (Android 13+ Notifications & Android 14+ Exact Alarms)
+                    if (state.notificationsEnabled && (!hasNotifPermission || !canScheduleExactAlarms)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = Color(0xFFF59E0B).copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (!hasNotifPermission) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Notifications are blocked in Android Settings.",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFF59E0B),
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                }
+                                                context.startActivity(intent)
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                                        ) {
+                                            Text("Enable", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (!canScheduleExactAlarms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Exact alarms are OFF — Android may delay reminders in background.",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFF59E0B),
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                    data = Uri.parse("package:${context.packageName}")
+                                                }
+                                                context.startActivity(intent)
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
+                                        ) {
+                                            Text("Allow", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -335,6 +443,61 @@ fun SettingsBottomSheet(
                         checked = state.onlyProductive,
                         onCheckedChange = { viewModel.setOnlyProductive(it) }
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(SurfaceDark))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text(
+                                text = "Verify Delivery",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Send an instant test alert to verify sound & banner",
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                hasNotifPermission = SlotNotificationScheduler.hasNotificationPermission(context)
+                                canScheduleExactAlarms = SlotNotificationScheduler.canScheduleExactAlarms(context)
+                                val posted = SlotNotificationScheduler.sendTestNotification(context)
+                                if (posted) {
+                                    if (state.notificationsEnabled) {
+                                        SlotNotificationScheduler.scheduleNextReminder(context)
+                                    }
+                                    Toast.makeText(context, "Test notification sent!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Notifications are disabled in Android Settings. Tap Enable above.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark),
+                            border = BorderStroke(1.dp, DayFlowPrimary.copy(alpha = 0.45f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = DayFlowPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Alert", color = DayFlowPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
 
@@ -798,6 +961,40 @@ fun SettingsBottomSheet(
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(SurfaceDark))
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    // Sign Out All Devices Action (Server-Side Token Revocation)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Sign Out All Devices",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Revoke active sessions across all phones and web browsers",
+                                fontSize = 11.sp,
+                                color = TextMuted
+                            )
+                        }
+
+                        Button(
+                            onClick = { showSignOutAllDialog = true },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceDark),
+                            border = BorderStroke(1.dp, DayFlowSecondary.copy(alpha = 0.45f))
+                        ) {
+                            Text("Sign Out All", color = DayFlowSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(SurfaceDark))
+                    Spacer(modifier = Modifier.height(14.dp))
+
                     // Delete Account Row (Google Play Compliance)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -960,6 +1157,61 @@ fun SettingsBottomSheet(
                 showChangePasswordDialog = false
             }
         )
+    }
+
+    if (showSignOutAllDialog) {
+        Dialog(onDismissRequest = { showSignOutAllDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = SurfaceDark,
+                tonalElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = "Sign Out All Devices?",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "This will immediately revoke your active sessions on every phone and web browser. You will need to sign in again.",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { showSignOutAllDialog = false },
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated)
+                        ) {
+                            Text("Cancel", color = TextSecondary)
+                        }
+                        Button(
+                            onClick = {
+                                showSignOutAllDialog = false
+                                viewModel.logoutAllDevices {
+                                    Toast.makeText(context, "Signed out from all devices", Toast.LENGTH_LONG).show()
+                                    onAccountDeleted()
+                                }
+                            },
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = DayFlowSecondary)
+                        ) {
+                            Text("Sign Out All", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showDeleteAccountDialog) {
@@ -1468,10 +1720,13 @@ private fun AddCategoryDialog(
 
                 Text(text = "Choose Color", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    colors.take(7).forEach { hex ->
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    colors.forEach { hex ->
                         val col = Color(android.graphics.Color.parseColor(hex))
-                        val isSelected = selectedColor == hex
+                        val isSelected = selectedColor.equals(hex, ignoreCase = true)
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
@@ -1516,7 +1771,8 @@ private fun AddCategoryDialog(
                     Button(
                         onClick = {
                             if (name.isNotBlank()) {
-                                onAdd(name.trim(), selectedColor, selectedIcon, isProductive)
+                                val normalizedHex = CategoryColorValidator.normalizeToHex6(selectedColor)
+                                onAdd(name.trim(), normalizedHex, selectedIcon, isProductive)
                             }
                         },
                         enabled = name.isNotBlank(),

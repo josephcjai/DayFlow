@@ -60,6 +60,17 @@ data class ChangePasswordRequest(
 )
 
 @Serializable
+data class ChangePasswordResponse(
+    val message: String = "",
+    val token: String? = null
+)
+
+@Serializable
+data class LogoutRequest(
+    val allDevices: Boolean = false
+)
+
+@Serializable
 data class DeleteAccountRequest(
     val password: String? = null,
     val confirmation: String? = null
@@ -202,14 +213,16 @@ data class UpdateTodoRequest(
 @Serializable
 data class SaveNotesRequest(
     val weekStart: String,
-    val notes: String
+    val notes: String? = null,
+    val noteSheets: List<com.dayflowapp.mobile.domain.model.NoteSheet>? = null
 )
 
 @Serializable
 data class WeekTodosResponse(
     val weekStart: String,
     val todos: List<TodoItemDto> = emptyList(),
-    val notes: String? = null
+    val notes: String? = null,
+    val noteSheets: List<com.dayflowapp.mobile.domain.model.NoteSheet>? = null
 )
 
 // ==========================================
