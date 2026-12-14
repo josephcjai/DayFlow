@@ -35,22 +35,22 @@ import {
   getCategoryIcon,
   syncCategoriesWithApi,
   resetStateCategoriesToDefault
-} from './state.js?v=2.10.5';
-import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.5';
-import { renderGrid, selectSlotCell, clearSlotSelection, clearCopiedSource, getAdjacentSlotKey, startCurrentSlotTicker, TIME_SLOTS, resetGridAutoScroll, scrollToCurrentSlot, updateBulkActionBar, syncMultiSelectedClasses } from './grid.js?v=2.10.5';
-import { initModal, openTaskModal } from './modal.js?v=2.10.5';
-import { renderHabits, addHabitLog, renderQuickPresetsUI } from './habits.js?v=2.10.5';
-import { renderAnalytics, initPointsBreakdownModal } from './analytics.js?v=2.10.5';
-import { renderNotes, initTodoFilterBar, initMarkdownScratchpad, getActiveSheetId, setActiveSheetId, flushCurrentNoteEditor, resetNotesEditorContext, setSheetContent, markNotesDirty, setCancelAutosaveCallback, getSelectedDateISO } from './notes.js?v=2.10.5';
-import { initSettingsUI, USER_SETTINGS, saveUserSettings, getDayTemplates, getDayTemplateById, saveDayTemplate, renderSettingsDayTemplatesUI, syncDayTemplatesFromApi, isSlotProductive, resetUserSettingsToDefault, loadUserSettings, renderCategoriesManagementUI } from './settings.js?v=2.10.5';
-import { showToast, generateUUID, escapeHtml, sanitizeColor } from './utils.js?v=2.10.5';
+} from './state.js?v=2.10.6';
+import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.6';
+import { renderGrid, selectSlotCell, clearSlotSelection, clearCopiedSource, getAdjacentSlotKey, startCurrentSlotTicker, TIME_SLOTS, resetGridAutoScroll, scrollToCurrentSlot, updateBulkActionBar, syncMultiSelectedClasses } from './grid.js?v=2.10.6';
+import { initModal, openTaskModal } from './modal.js?v=2.10.6';
+import { renderHabits, addHabitLog, renderQuickPresetsUI } from './habits.js?v=2.10.6';
+import { renderAnalytics, initPointsBreakdownModal } from './analytics.js?v=2.10.6';
+import { renderNotes, initTodoFilterBar, initMarkdownScratchpad, getActiveSheetId, setActiveSheetId, flushCurrentNoteEditor, resetNotesEditorContext, setSheetContent, markNotesDirty, setCancelAutosaveCallback, getSelectedDateISO } from './notes.js?v=2.10.6';
+import { initSettingsUI, USER_SETTINGS, saveUserSettings, getDayTemplates, getDayTemplateById, saveDayTemplate, renderSettingsDayTemplatesUI, syncDayTemplatesFromApi, isSlotProductive, resetUserSettingsToDefault, loadUserSettings, renderCategoriesManagementUI } from './settings.js?v=2.10.6';
+import { showToast, generateUUID, escapeHtml, sanitizeColor } from './utils.js?v=2.10.6';
 import {
   initNotificationEngine,
   updateNotificationBellUI,
   requestNotificationPermission,
   getNotificationPermissionStatus,
   playNotificationSound
-} from './notifications.js?v=2.10.5';
+} from './notifications.js?v=2.10.6';
 
 const DOM = {};
 
@@ -434,7 +434,7 @@ function initAuthUI() {
     // M2: Revoke current JWT on the server before wiping client storage
     await ApiClient.logout(false);
     resetGridAutoScroll();
-    resetNotesEditorContext();
+    resetNotesEditorContext({ clearFailedRetries: true });
     localStorage.removeItem('dayflow_token');
     localStorage.removeItem('dayflow_user');
     try {
@@ -478,7 +478,7 @@ function initAuthUI() {
       localStorage.removeItem('dayflow_token');
       localStorage.removeItem('dayflow_user');
       resetGridAutoScroll();
-      resetNotesEditorContext();
+      resetNotesEditorContext({ clearFailedRetries: true });
 
       // Finding 48: Suspension is reversible via admin CLI (enable). Do NOT purge all user data.
       // Clear session credentials and in-memory state so user is logged out, while preserving
@@ -741,7 +741,8 @@ async function onAuthSuccess(user, isNewRegistration = false) {
     DOM.habitDateInput.value = formatDateISO(new Date());
   }
   ensureSampleDataForCurrentWeek();
-  resetNotesEditorContext();
+  // Preserve STATE.failedNotesWeekKeys just loaded by loadStateFromStorage() for this user (Finding 12)
+  resetNotesEditorContext({ clearFailedRetries: false });
   const initialView = getSavedActiveView(isNewRegistration);
   await switchView(initialView, false, true);
   initNotificationEngine();

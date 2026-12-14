@@ -2,10 +2,10 @@
  * DayFlow Multi-View Schedule Grid Renderer
  * Supports Day View, Weekly View, and Monthly View modes
  */
-import { STATE, getWeekDates, getCurrentWeekData, getWeekKey, formatDateISO, formatDateDisplay, formatDateDisplayShort, getSelectedSlotKeys, clearSelectedSlotKeys, addSelectedSlotKey, removeSelectedSlotKey, toggleSelectedSlotKey, isSlotMultiSelected, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.5';
-import { openTaskModal } from './modal.js?v=2.10.5';
-import { escapeHtml, sanitizeColor } from './utils.js?v=2.10.5';
-import { isSlotProductive } from './settings.js?v=2.10.5';
+import { STATE, getWeekDates, getCurrentWeekData, getWeekKey, formatDateISO, formatDateDisplay, formatDateDisplayShort, getSelectedSlotKeys, clearSelectedSlotKeys, addSelectedSlotKey, removeSelectedSlotKey, toggleSelectedSlotKey, isSlotMultiSelected, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.6';
+import { openTaskModal } from './modal.js?v=2.10.6';
+import { escapeHtml, sanitizeColor } from './utils.js?v=2.10.6';
+import { isSlotProductive } from './settings.js?v=2.10.6';
 
 export const TIME_SLOTS = [];
 

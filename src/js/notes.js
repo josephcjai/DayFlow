@@ -9,11 +9,11 @@
  * 6. Cascade Clear / Keep Scheduled Slots on Todo Deletion
  * 7. Per-user & per-week PostgreSQL persistence
  */
-import { getCurrentWeekData, saveStateToStorage, getWeekDates, getWeekKey, getMonday, STATE, formatDateISO, formatDateDisplay, formatDateDisplayShort, markNotesDirty, clearNotesDirty, markNotesSaveFailed, clearNotesSaveFailed, setNotesInFlight, clearNotesInFlight, isDirtyNotes, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.5';
-import { ApiClient } from './apiClient.js?v=2.10.5';
-import { escapeHtml, showToast, sanitizeColor } from './utils.js?v=2.10.5';
-import { TIME_SLOTS } from './grid.js?v=2.10.5';
-import { parseMarkdown } from './markdown.js?v=2.10.5';
+import { getCurrentWeekData, saveStateToStorage, getWeekDates, getWeekKey, getMonday, STATE, formatDateISO, formatDateDisplay, formatDateDisplayShort, markNotesDirty, clearNotesDirty, markNotesSaveFailed, clearNotesSaveFailed, setNotesInFlight, clearNotesInFlight, isDirtyNotes, getCategoryColor, getCategoryIcon } from './state.js?v=2.10.6';
+import { ApiClient } from './apiClient.js?v=2.10.6';
+import { escapeHtml, showToast, sanitizeColor } from './utils.js?v=2.10.6';
+import { TIME_SLOTS } from './grid.js?v=2.10.6';
+import { parseMarkdown } from './markdown.js?v=2.10.6';
 
 let currentEditorContext = null; // { weekKey, dateKey, sheetId }
 
@@ -1278,16 +1278,21 @@ export function setCancelAutosaveCallback(fn) {
 /**
  * Resets transient notes editor tracking state on logout / login transitions
  * so a cleared pre-login textarea can never overwrite saved cloud notes.
+ * Pass { clearFailedRetries: true } ONLY on logout / session expiration —
+ * never on normal session restore / reload (Finding 12 outage persistence).
  */
-export function resetNotesEditorContext() {
+export function resetNotesEditorContext({ clearFailedRetries = false } = {}) {
   if (cancelAutosaveCallback) {
     cancelAutosaveCallback();
   }
   currentEditorContext = null;
   clearNotesDirty();
   clearNotesInFlight();
-  if (STATE.failedNotesWeekKeys && typeof STATE.failedNotesWeekKeys.clear === 'function') {
-    STATE.failedNotesWeekKeys.clear();
+  if (clearFailedRetries) {
+    if (STATE.failedNotesWeekKeys && typeof STATE.failedNotesWeekKeys.clear === 'function') {
+      STATE.failedNotesWeekKeys.clear();
+    }
+    STATE.notesSaveFailed = false;
   }
 }
 

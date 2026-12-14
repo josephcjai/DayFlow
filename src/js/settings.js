@@ -8,11 +8,11 @@
  * 5. Gamification Targets (Daily Points Goal, Todo Completion Rewards)
  * 6. 1-Click JSON Data Export & Backup
  */
-import { generateTimeSlots } from './grid.js?v=2.10.5';
-import { STATE, getUserStorageKey, saveStateToStorage, setActiveDateFormat, getActiveCategories, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive, cascadeCategoryRenameLocally, saveCategoriesToStorage, syncCategoriesWithApi, markCategoryPendingSave, clearCategoryPendingSave, purgeAllUserData } from './state.js?v=2.10.5';
-import { playNotificationSound, requestNotificationPermission, getNotificationPermissionStatus, updateNotificationBellUI } from './notifications.js?v=2.10.5';
-import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.5';
-import { showToast, escapeHtml, generateUUID, sanitizeColor } from './utils.js?v=2.10.5';
+import { generateTimeSlots } from './grid.js?v=2.10.6';
+import { STATE, getUserStorageKey, saveStateToStorage, setActiveDateFormat, getActiveCategories, getAllCategories, getCategoryColor, getCategoryIcon, isCategoryProductive, cascadeCategoryRenameLocally, saveCategoriesToStorage, syncCategoriesWithApi, markCategoryPendingSave, clearCategoryPendingSave, purgeAllUserData } from './state.js?v=2.10.6';
+import { playNotificationSound, requestNotificationPermission, getNotificationPermissionStatus, updateNotificationBellUI } from './notifications.js?v=2.10.6';
+import { ApiClient, isDemoMode } from './apiClient.js?v=2.10.6';
+import { showToast, escapeHtml, generateUUID, sanitizeColor } from './utils.js?v=2.10.6';
 
 export const DEFAULT_DAY_TEMPLATES = [
   {
