@@ -230,6 +230,7 @@ fun DashboardScreen(
         if (settingsState.notificationsEnabled) {
             SlotNotificationScheduler.scheduleNextReminder(context)
         }
+        SlotNotificationScheduler.scheduleNextWidgetTick(context)
 
         // Trigger biometric prompt on entry if Biometric App Lock is enabled in Settings
         if (isBiometricLockEnabled && hasBiometrics && !isUnlocked && activity != null) {

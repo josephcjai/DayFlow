@@ -14,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.dayflowapp.mobile.data.local.DayFlowDatabase
+import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 
 class RateLimitedException(
     message: String,
@@ -41,7 +42,8 @@ interface AuthRepository {
 class AuthRepositoryImpl @Inject constructor(
     private val apiService: DayFlowApiService,
     private val tokenManager: TokenManager,
-    private val database: DayFlowDatabase?
+    private val database: DayFlowDatabase?,
+    private val widgetRefresher: WidgetRefresher
 ) : AuthRepository {
     override val sessionRevokedEvents: SharedFlow<SessionRevokedEvent>
         get() = tokenManager.sessionRevokedEvents
@@ -307,5 +309,6 @@ class AuthRepositoryImpl @Inject constructor(
         } catch (_: Exception) {
             // Safe guard for unit tests or closed DB states
         }
+        widgetRefresher.refreshAsync()
     }
 }

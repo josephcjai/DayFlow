@@ -1,0 +1,103 @@
+package com.dayflowapp.mobile.presentation.widget
+
+import android.content.Context
+import android.util.Log
+import androidx.glance.appwidget.updateAll
+import com.dayflowapp.mobile.data.local.ScheduleSlotEntity
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class WidgetSlotDisplay(
+    val slot: ScheduleSlotEntity?,
+    val displayTitle: String,
+    val isUpcoming: Boolean,
+    val displaySlotKey: String
+)
+
+@Singleton
+open class WidgetRefresher @Inject constructor(
+    @ApplicationContext private val context: Context?
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    open fun refreshAsync() {
+        val ctx = context ?: return
+        scope.launch {
+            refreshNowInternal(ctx)
+        }
+    }
+
+    open suspend fun refreshNow() {
+        val ctx = context ?: return
+        refreshNowInternal(ctx)
+    }
+
+    private suspend fun refreshNowInternal(ctx: Context) {
+        try {
+            DayFlowWidget().updateAll(ctx)
+        } catch (e: Exception) {
+            Log.w(TAG, "Widget refresh skipped/failed: ${e.message}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "WidgetRefresher"
+
+        /**
+         * Selects the slot to render on the home-screen widget:
+         * 1. Active current 30-min block if it has either plannedTask or actualTask.
+         * 2. Otherwise, the next upcoming scheduled slot later today ("Up Next").
+         * 3. Otherwise, an empty "Available 30-min block" state for currentSlotKey.
+         */
+        fun selectWidgetDisplaySlot(
+            currentSlotKey: String,
+            todayDatePrefix: String,
+            allSlots: List<ScheduleSlotEntity>
+        ): WidgetSlotDisplay {
+            val currentSlot = allSlots.firstOrNull { it.slotKey == currentSlotKey }
+            val currentTitle = currentSlot?.let { resolveTitle(it) }.orEmpty()
+            if (currentSlot != null && currentTitle.isNotBlank()) {
+                return WidgetSlotDisplay(
+                    slot = currentSlot,
+                    displayTitle = currentTitle,
+                    isUpcoming = false,
+                    displaySlotKey = currentSlot.slotKey
+                )
+            }
+
+            val nextTodaySlot = allSlots
+                .asSequence()
+                .filter {
+                    it.slotKey.startsWith(todayDatePrefix) &&
+                        it.slotKey > currentSlotKey &&
+                        resolveTitle(it).isNotBlank()
+                }
+                .minByOrNull { it.slotKey }
+
+            if (nextTodaySlot != null) {
+                return WidgetSlotDisplay(
+                    slot = nextTodaySlot,
+                    displayTitle = resolveTitle(nextTodaySlot),
+                    isUpcoming = true,
+                    displaySlotKey = nextTodaySlot.slotKey
+                )
+            }
+
+            return WidgetSlotDisplay(
+                slot = null,
+                displayTitle = "",
+                isUpcoming = false,
+                displaySlotKey = currentSlotKey
+            )
+        }
+
+        private fun resolveTitle(slot: ScheduleSlotEntity): String {
+            return slot.plannedTask.trim().ifBlank { slot.actualTask.trim() }
+        }
+    }
+}

@@ -16,8 +16,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
             Log.w(TAG, "Ignoring unexpected broadcast action: ${intent.action}")
             return
         }
-        Log.d(TAG, "Device boot completed; rescheduling DayFlow slot reminder")
+        Log.d(TAG, "Device boot completed; rescheduling DayFlow slot reminder and widget tick")
         SlotNotificationScheduler.scheduleNextReminder(context)
+        SlotNotificationScheduler.scheduleNextWidgetTick(context)
     }
 
     companion object {

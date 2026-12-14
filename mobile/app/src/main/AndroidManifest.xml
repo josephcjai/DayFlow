@@ -48,6 +48,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.dayflowapp.mobile.ACTION_SLOT_REMINDER" />
+                <action android:name="com.dayflowapp.mobile.ACTION_WIDGET_TICK" />
             </intent-filter>
         </receiver>
 

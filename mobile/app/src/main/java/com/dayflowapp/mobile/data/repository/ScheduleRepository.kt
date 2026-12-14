@@ -9,6 +9,7 @@ import com.dayflowapp.mobile.data.model.SaveSlotRequest
 import com.dayflowapp.mobile.data.remote.DayFlowApiService
 import com.dayflowapp.mobile.data.remote.TokenManager
 import com.dayflowapp.mobile.domain.util.DateTimeUtils
+import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -31,7 +32,8 @@ class ScheduleRepositoryImpl @Inject constructor(
     private val mutationQueueDao: MutationQueueDao,
     private val apiService: DayFlowApiService,
     private val tokenManager: TokenManager,
-    private val json: Json
+    private val json: Json,
+    private val widgetRefresher: WidgetRefresher
 ) : ScheduleRepository {
 
     override fun getWeekSchedule(weekStart: String): Flow<List<ScheduleSlotEntity>> {
@@ -66,6 +68,7 @@ class ScheduleRepositoryImpl @Inject constructor(
                 if (entities.isNotEmpty()) {
                     slotDao.upsertSlots(entities)
                 }
+                widgetRefresher.refreshAsync()
                 Result.success(Unit)
             } else {
                 Result.failure(Exception("Failed to fetch week schedule (${response.code()})"))
@@ -77,11 +80,13 @@ class ScheduleRepositoryImpl @Inject constructor(
     }
 
     override suspend fun saveSlot(slot: ScheduleSlotEntity): Result<Unit> = withContext(Dispatchers.IO) {
-        // 1. Optimistic local update (0ms UI latency)
+        // 1. Optimistic local update (0ms UI & home-screen widget latency)
         slotDao.upsertSlot(slot.copy(isSyncPending = true))
+        widgetRefresher.refreshAsync()
 
         if (tokenManager.isDemoMode()) {
             slotDao.upsertSlot(slot.copy(isSyncPending = false))
+            widgetRefresher.refreshAsync()
             return@withContext Result.success(Unit)
         }
 
@@ -117,6 +122,7 @@ class ScheduleRepositoryImpl @Inject constructor(
 
     override suspend fun deleteSlot(slotKey: String): Result<Unit> = withContext(Dispatchers.IO) {
         slotDao.deleteSlot(slotKey)
+        widgetRefresher.refreshAsync()
 
         if (tokenManager.isDemoMode()) {
             return@withContext Result.success(Unit)
@@ -182,6 +188,7 @@ class ScheduleRepositoryImpl @Inject constructor(
             )
         )
         slotDao.upsertSlots(sampleSlots)
+        widgetRefresher.refreshAsync()
     }
 
     private suspend fun enqueueMutation(endpoint: String, method: String, payloadJson: String) {

@@ -2,6 +2,7 @@ package com.dayflowapp.mobile.data
 
 import com.dayflowapp.mobile.data.local.MutationQueueDao
 import com.dayflowapp.mobile.data.local.MutationQueueEntity
+import com.dayflowapp.mobile.data.local.ScheduleSlotEntity
 import com.dayflowapp.mobile.data.local.TodoDao
 import com.dayflowapp.mobile.data.local.TodoEntity
 import com.dayflowapp.mobile.data.local.WeeklyNotesDao
@@ -19,6 +20,7 @@ import com.dayflowapp.mobile.data.repository.TodoRepositoryImpl
 import com.dayflowapp.mobile.domain.model.NoteSheet
 import com.dayflowapp.mobile.domain.util.CategoryColorValidator
 import com.dayflowapp.mobile.notification.SlotNotificationScheduler
+import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 import java.time.LocalDateTime
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -64,7 +66,7 @@ class SecurityHardeningTest {
                 )
             )
         )
-        val repo = AuthRepositoryImpl(api, tokenManager, database = null)
+        val repo = AuthRepositoryImpl(api, tokenManager, database = null, widgetRefresher = WidgetRefresher(null))
 
         val result = repo.changePassword("oldPass123", "newPass456")
 
@@ -86,7 +88,7 @@ class SecurityHardeningTest {
                 Response.success(MessageResponse(if (req.allDevices) "Signed out all" else "Signed out"))
             }
         )
-        val repo = AuthRepositoryImpl(api, tokenManager, database = null)
+        val repo = AuthRepositoryImpl(api, tokenManager, database = null, widgetRefresher = WidgetRefresher(null))
 
         repo.logout(allDevices = true)
 
@@ -101,7 +103,7 @@ class SecurityHardeningTest {
         val api = SecurityFakeApiService(
             onLogout = { throw IOException("Offline") }
         )
-        val repo = AuthRepositoryImpl(api, tokenManager, database = null)
+        val repo = AuthRepositoryImpl(api, tokenManager, database = null, widgetRefresher = WidgetRefresher(null))
 
         repo.logout(allDevices = false)
 
@@ -128,7 +130,7 @@ class SecurityHardeningTest {
                 rawResp
             )
         )
-        val repo = AuthRepositoryImpl(api, tokenManager, database = null)
+        val repo = AuthRepositoryImpl(api, tokenManager, database = null, widgetRefresher = WidgetRefresher(null))
 
         val result = repo.forgotPassword("user@example.com")
 
@@ -287,6 +289,73 @@ class SecurityHardeningTest {
 
         val t3 = SlotNotificationScheduler.nextReminderDateTime(LocalDateTime.of(2026, 12, 7, 10, 56))
         assertEquals(LocalDateTime.of(2026, 12, 7, 11, 25, 0, 0), t3)
+    }
+
+    // =========================================================
+    // Widget Display Selection & Boundary Tick Logic
+    // =========================================================
+    @Test
+    fun widgetRefresher_selectsCurrentActualTaskOrNextUpcomingSlot() {
+        val actualOnlyCurrent = ScheduleSlotEntity(
+            slotKey = "2026-12-14_16:00",
+            weekStart = "2026-12-14",
+            plannedTask = "",
+            actualTask = "Ad-hoc Debug Session",
+            category = "Work"
+        )
+        val upcomingSlot = ScheduleSlotEntity(
+            slotKey = "2026-12-14_16:30",
+            weekStart = "2026-12-14",
+            plannedTask = "Release Upload",
+            actualTask = "",
+            category = "Work"
+        )
+        val tomorrowSlot = ScheduleSlotEntity(
+            slotKey = "2026-12-15_09:00",
+            weekStart = "2026-12-14",
+            plannedTask = "Tomorrow Standup",
+            actualTask = "",
+            category = "Work"
+        )
+
+        // 1. Current slot with only actualTask still renders on widget
+        val d1 = WidgetRefresher.selectWidgetDisplaySlot(
+            currentSlotKey = "2026-12-14_16:00",
+            todayDatePrefix = "2026-12-14_",
+            allSlots = listOf(actualOnlyCurrent, upcomingSlot, tomorrowSlot)
+        )
+        assertEquals("Ad-hoc Debug Session", d1.displayTitle)
+        assertFalse(d1.isUpcoming)
+        assertEquals("2026-12-14_16:00", d1.displaySlotKey)
+
+        // 2. Free current slot falls back to next upcoming slot today
+        val d2 = WidgetRefresher.selectWidgetDisplaySlot(
+            currentSlotKey = "2026-12-14_16:00",
+            todayDatePrefix = "2026-12-14_",
+            allSlots = listOf(upcomingSlot, tomorrowSlot)
+        )
+        assertEquals("Release Upload", d2.displayTitle)
+        assertTrue(d2.isUpcoming)
+        assertEquals("2026-12-14_16:30", d2.displaySlotKey)
+
+        // 3. No current or remaining today slot shows empty available block
+        val d3 = WidgetRefresher.selectWidgetDisplaySlot(
+            currentSlotKey = "2026-12-14_17:00",
+            todayDatePrefix = "2026-12-14_",
+            allSlots = listOf(upcomingSlot, tomorrowSlot)
+        )
+        assertNull(d3.slot)
+        assertEquals("", d3.displayTitle)
+        assertFalse(d3.isUpcoming)
+    }
+
+    @Test
+    fun slotNotificationScheduler_computesNextWidgetBoundaryTick() {
+        val t1 = SlotNotificationScheduler.nextWidgetTickDateTime(LocalDateTime.of(2026, 12, 14, 16, 12))
+        assertEquals(LocalDateTime.of(2026, 12, 14, 16, 30, 0, 0), t1)
+
+        val t2 = SlotNotificationScheduler.nextWidgetTickDateTime(LocalDateTime.of(2026, 12, 14, 16, 30))
+        assertEquals(LocalDateTime.of(2026, 12, 14, 17, 0, 0, 0), t2)
     }
 }
 

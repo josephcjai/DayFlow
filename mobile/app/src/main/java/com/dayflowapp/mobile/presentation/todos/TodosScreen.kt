@@ -110,14 +110,15 @@ fun TodosScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = BackgroundDark
+        containerColor = BackgroundDark,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
                 .then(if (selectedTab == 1 && isLandscape) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(horizontal = 16.dp, vertical = if (isLandscape) 6.dp else 12.dp)
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 6.dp else 10.dp)
         ) {
             // Header Bar
             Row(
@@ -125,12 +126,18 @@ fun TodosScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                ) {
                     Text(
                         text = if (selectedTab == 0) "Weekly Todos & Strategy" else "Notes & Scratchpad",
-                        fontSize = if (isLandscape) 17.sp else 20.sp,
+                        fontSize = if (isLandscape) 17.sp else 19.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (!isLandscape) {
                         Text(
@@ -140,7 +147,9 @@ fun TodosScreen(
                                 "Multi-sheet Markdown journal & code blocks"
                             },
                             fontSize = 12.sp,
-                            color = TextMuted
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -200,36 +209,44 @@ fun TodosScreen(
                     )
                 }
 
-                Surface(
-                    modifier = Modifier.clickable { showDatePicker = true },
-                    color = SurfaceDark,
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, DayFlowPrimary.copy(alpha = 0.35f))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier.clickable { showDatePicker = true },
+                        color = SurfaceDark,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.dp, DayFlowPrimary.copy(alpha = 0.35f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = "Open Date Picker",
-                            tint = DayFlowPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = weekRangeLabel,
-                            color = TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Default.ArrowDropDown,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "Open Date Picker",
+                                tint = DayFlowPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = weekRangeLabel,
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
@@ -519,105 +536,153 @@ fun TodosScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // View Switcher: [ ✏️ Edit | 👁️ Preview ]
+                            // View Switcher: [ Edit | Preview ] — uniform 30dp height, guaranteed single-line
                             Surface(
                                 color = SurfaceElevated,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(30.dp)
                             ) {
-                                Row(modifier = Modifier.padding(2.dp)) {
+                                Row(
+                                    modifier = Modifier.padding(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Surface(
-                                        modifier = Modifier.clickable { editorMode = 0 },
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .clickable { editorMode = 0 },
                                         color = if (editorMode == 0) DayFlowPrimary else Color.Transparent,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Edit Mode",
+                                                tint = if (editorMode == 0) BackgroundDark else TextMuted,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "✏️ Edit",
+                                                text = "Edit",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (editorMode == 0) BackgroundDark else TextMuted
+                                                color = if (editorMode == 0) BackgroundDark else TextMuted,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }
 
                                     Surface(
-                                        modifier = Modifier.clickable { editorMode = 1 },
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .clickable { editorMode = 1 },
                                         color = if (editorMode == 1) DayFlowPrimary else Color.Transparent,
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Visibility,
+                                                contentDescription = "Preview Mode",
+                                                tint = if (editorMode == 1) BackgroundDark else TextMuted,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "👁️ Preview",
+                                                text = "Preview",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (editorMode == 1) BackgroundDark else TextMuted
+                                                color = if (editorMode == 1) BackgroundDark else TextMuted,
+                                                maxLines = 1,
+                                                softWrap = false
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            // Right side: Save Status Pill & Copy Button
+                            // Right side: Save Status Pill, Compact Copy Icon & Save Button (all 30dp tall)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                // Status Pill
                                 val statusColor = Color(android.graphics.Color.parseColor(notesSaveStatus.hexColor))
                                 Surface(
+                                    modifier = Modifier.height(30.dp),
                                     color = statusColor.copy(alpha = 0.15f),
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(1.dp, statusColor.copy(alpha = 0.4f))
                                 ) {
-                                    Text(
-                                        text = notesSaveStatus.label,
-                                        color = statusColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 7.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = notesSaveStatus.label,
+                                            color = statusColor,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
 
-                                // Copy Markdown to Clipboard
+                                // Compact Copy Markdown Icon Button
                                 Surface(
-                                    modifier = Modifier.clickable {
-                                        clipboardManager.setText(AnnotatedString(activeContent))
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("✓ Copied markdown to clipboard")
-                                        }
-                                    },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clickable {
+                                            clipboardManager.setText(AnnotatedString(activeContent))
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar("✓ Copied markdown to clipboard")
+                                            }
+                                        },
                                     color = SurfaceElevated,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = DayFlowPrimary, modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Copy", color = DayFlowPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.ContentCopy,
+                                            contentDescription = "Copy",
+                                            tint = DayFlowPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
                                     }
                                 }
 
                                 // Immediate Save Button
                                 Surface(
-                                    modifier = Modifier.clickable { viewModel.saveNotesImmediately() },
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .clickable { viewModel.saveNotesImmediately() },
                                     color = DayFlowPrimary,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Save, contentDescription = "Save", tint = BackgroundDark, modifier = Modifier.size(13.dp))
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("Save", color = BackgroundDark, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        Icon(
+                                            Icons.Default.Save,
+                                            contentDescription = "Save",
+                                            tint = BackgroundDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Save",
+                                            color = BackgroundDark,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -625,7 +690,7 @@ fun TodosScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Note Sheets Sub-Navigation Tab Bar
+                        // Note Sheets Sub-Navigation Tab Bar (uniform 32dp height)
                         LazyRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -634,13 +699,15 @@ fun TodosScreen(
                             items(noteSheets, key = { it.id }) { sheet ->
                                 val isSheetActive = sheet.id == activeSheetId
                                 Surface(
-                                    modifier = Modifier.clickable { viewModel.selectSheet(sheet.id) },
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clickable { viewModel.selectSheet(sheet.id) },
                                     color = if (isSheetActive) DayFlowPrimary.copy(alpha = 0.2f) else SurfaceElevated,
                                     shape = RoundedCornerShape(10.dp),
                                     border = if (isSheetActive) BorderStroke(1.5.dp, DayFlowPrimary) else BorderStroke(1.dp, SurfaceElevated)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(sheet.icon, fontSize = 12.sp)
@@ -649,15 +716,17 @@ fun TodosScreen(
                                             text = sheet.title,
                                             fontSize = 11.sp,
                                             fontWeight = if (isSheetActive) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSheetActive) DayFlowPrimary else TextPrimary
+                                            color = if (isSheetActive) DayFlowPrimary else TextPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
 
                                         // Delete icon for non-default sheets
                                         if (!sheet.isDefault) {
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Box(
                                                 modifier = Modifier
-                                                    .size(24.dp)
+                                                    .size(22.dp)
                                                     .clickable { pendingDeleteSheet = sheet },
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -676,18 +745,27 @@ fun TodosScreen(
                             // "+ Add Sheet" Action Pill
                             item(key = "add_sheet_pill") {
                                 Surface(
-                                    modifier = Modifier.clickable { showAddSheetDialog = true },
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .clickable { showAddSheetDialog = true },
                                     color = SurfaceElevated.copy(alpha = 0.6f),
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, DayFlowPrimary.copy(alpha = 0.5f))
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = "Add Sheet", tint = DayFlowPrimary, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Add Sheet", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DayFlowPrimary)
+                                        Text(
+                                            text = "Add Sheet",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DayFlowPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -835,6 +913,8 @@ fun TodosScreen(
                                             color = StatusMissed,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                         )
                                     }
@@ -921,9 +1001,9 @@ fun TodosScreen(
                         ) {
                             Text(
                                 text = when {
-                                    chars > TodosViewModel.MAX_SHEET_CHARS -> "⚠️ Limit exceeded — split into a new sheet"
-                                    chars >= TodosViewModel.WARN_SHEET_CHARS -> "⚠️ Approaching 50,000-char sheet limit"
-                                    else -> "💡 Tip: Switch to Preview to view rendered checklist & code"
+                                    chars > TodosViewModel.MAX_SHEET_CHARS -> "⚠️ Limit exceeded — split sheet"
+                                    chars >= TodosViewModel.WARN_SHEET_CHARS -> "⚠️ Near 50k limit"
+                                    else -> "💡 Preview for formatted view"
                                 },
                                 fontSize = 10.sp,
                                 color = if (chars >= TodosViewModel.WARN_SHEET_CHARS) counterColor else TextMuted,
@@ -935,7 +1015,9 @@ fun TodosScreen(
                                 text = "$words words • $formattedChars / 50,000 chars",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = counterColor
+                                color = counterColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

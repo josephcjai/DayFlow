@@ -22,10 +22,12 @@ import java.time.format.DateTimeFormatter
 object SlotNotificationScheduler {
     private const val TAG = "SlotNotificationScheduler"
     const val ACTION_SLOT_REMINDER = "com.dayflowapp.mobile.ACTION_SLOT_REMINDER"
+    const val ACTION_WIDGET_TICK = "com.dayflowapp.mobile.ACTION_WIDGET_TICK"
     const val CHANNEL_ID = "dayflow_slot_alerts"
     const val NOTIFICATION_ID = 8801
     private const val TEST_NOTIFICATION_ID = 8802
     private const val REQUEST_CODE = 4201
+    private const val WIDGET_TICK_REQUEST_CODE = 4202
 
     fun canScheduleExactAlarms(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -53,6 +55,15 @@ object SlotNotificationScheduler {
             minute < 25 -> now.withMinute(25).withSecond(0).withNano(0)
             minute < 55 -> now.withMinute(55).withSecond(0).withNano(0)
             else -> now.plusHours(1).withMinute(25).withSecond(0).withNano(0)
+        }
+    }
+
+    fun nextWidgetTickDateTime(now: LocalDateTime = LocalDateTime.now()): LocalDateTime {
+        // Target next exact :00 or :30 slot boundary so the home-screen widget flips cleanly on time
+        return if (now.minute < 30) {
+            now.withMinute(30).withSecond(0).withNano(0)
+        } else {
+            now.plusHours(1).withMinute(0).withSecond(0).withNano(0)
         }
     }
 
@@ -190,5 +201,67 @@ object SlotNotificationScheduler {
         )
         alarmManager.cancel(pendingIntent)
         Log.d(TAG, "Cancelled slot reminders")
+    }
+
+    fun scheduleNextWidgetTick(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, SlotAlertReceiver::class.java).apply {
+            action = ACTION_WIDGET_TICK
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            WIDGET_TICK_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val targetDateTime = nextWidgetTickDateTime()
+        val triggerMillis = targetDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        Log.d(TAG, "Scheduling next widget boundary tick for $targetDateTime ($triggerMillis)")
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerMillis,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerMillis,
+                        pendingIntent
+                    )
+                }
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerMillis,
+                    pendingIntent
+                )
+            }
+        } catch (e: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerMillis,
+                pendingIntent
+            )
+        }
+    }
+
+    fun cancelWidgetTick(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, SlotAlertReceiver::class.java).apply {
+            action = ACTION_WIDGET_TICK
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            WIDGET_TICK_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pendingIntent)
+        Log.d(TAG, "Cancelled widget boundary ticks")
     }
 }

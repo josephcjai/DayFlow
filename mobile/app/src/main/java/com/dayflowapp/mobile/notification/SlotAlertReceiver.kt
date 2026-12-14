@@ -28,11 +28,28 @@ class SlotAlertReceiver : BroadcastReceiver() {
     lateinit var slotDao: ScheduleSlotDao
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != SlotNotificationScheduler.ACTION_SLOT_REMINDER) {
-            Log.w(TAG, "Ignoring unexpected broadcast action: ${intent.action}")
+        val action = intent.action
+        if (action == SlotNotificationScheduler.ACTION_WIDGET_TICK) {
+            Log.d(TAG, "Received widget boundary tick broadcast")
+            SlotNotificationScheduler.scheduleNextWidgetTick(context)
+            val pendingResult = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    DayFlowWidget().updateAll(context)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error updating Glance widget on boundary tick", e)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
             return
         }
-        Log.d(TAG, "Received broadcast action: ${intent.action}")
+
+        if (action != SlotNotificationScheduler.ACTION_SLOT_REMINDER) {
+            Log.w(TAG, "Ignoring unexpected broadcast action: $action")
+            return
+        }
+        Log.d(TAG, "Received broadcast action: $action")
 
         // 1. Always reschedule next reminder cycle immediately while broadcast wakelock is active
         SlotNotificationScheduler.scheduleNextReminder(context)

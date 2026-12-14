@@ -9,6 +9,7 @@ import com.dayflowapp.mobile.data.repository.HabitRepository
 import com.dayflowapp.mobile.data.repository.ScheduleRepository
 import com.dayflowapp.mobile.data.repository.TodoRepository
 import com.dayflowapp.mobile.domain.util.DateTimeUtils
+import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -23,6 +24,7 @@ interface SyncWorkerEntryPoint {
     fun habitRepository(): HabitRepository
     fun todoRepository(): TodoRepository
     fun tokenManager(): TokenManager
+    fun widgetRefresher(): WidgetRefresher
 }
 
 class SyncWorker(
@@ -79,6 +81,7 @@ class SyncWorker(
             scheduleRepo.refreshWeekSchedule(currentWeekStart)
             habitRepo.getHabits(currentWeekStart)
             todoRepo.refreshTodos(currentWeekStart)
+            hiltEntryPoint.widgetRefresher().refreshNow()
         } catch (e: Exception) {
             Log.w(TAG, "Error refreshing week data after drain: ${e.message}")
         }
