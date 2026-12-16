@@ -1,8 +1,8 @@
 # DayFlow Mobile — Google Play Store Upload Runbook (`v1.0.3` / `versionCode = 4`)
 
 > **Release:** `v1.0.3` (`versionCode = 4`)  
-> **Prepared:** December 14, 2026  
-> **QA Sign-Off:** Passed `SEC-1`..`SEC-9` & `NOTIF-1`..`NOTIF-4` on commit `839d2b2` (2026-12-09 QA report), followed by Home Screen Widget & Notes Layout polish (`83/83` unit tests passing)  
+> **Prepared:** December 16, 2026  
+> **QA Sign-Off:** Passed full regression + security + notification + widget suites (2026-12-09 & 2026-12-15 QA reports); QA Finding 1 (Glance header `Row` / `↻` refresh button sizing) resolved (`84/84` unit tests passing)  
 > **Application ID / Package Name:** `com.dayflowapp.mobile`  
 > **SDK Levels:** `compileSdk = 36` / `targetSdk = 36` (Android 16) / `minSdk = 26` (Android 8.0)  
 > **Production API Base URL:** `https://dayflowlive.com/api/`  
@@ -43,12 +43,12 @@ This release completes all **9 mobile security & backend-alignment items** from 
 
 ## 2. Verified Signed Artifacts Ready for Upload
 
-Both artifacts are cleanly built (`clean testDebugUnitTest bundleRelease assembleRelease`), signed with the `dayflow_release` upload keystore, unit-tested (`83/83` passing), and verified:
+Both artifacts are cleanly built (`testDebugUnitTest bundleRelease assembleRelease`), signed with the `dayflow_release` upload keystore, unit-tested (`84/84` passing), and verified:
 
 | Artifact | File Path | Local Timestamp | Size | SHA-256 Checksum |
 | :--- | :--- | :---: | :---: | :--- |
-| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-14 16:33:11` | `15,924,837` bytes | `207C10763AB6E39A04A45CCDEAD1136E9FB25659474D615681B98A05383F9672` |
-| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-14 16:33:05` | `16,414,529` bytes | `17AE0D5A8E72024E564066BCE709620626199FE4AF2948576FD4F6DA20AA96E2` |
+| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-16 12:24:14` | `15,925,140` bytes | `E4CD5BE24526F573345B8F81B3E6008601A10AFC974E73FC83153D7BB7BF0157` |
+| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-16 12:24:07` | `16,414,529` bytes | `2CD4E773DADDC909BC1C95E3E6D4E4857ADAA6F1D63FF81322E4EF87079CF83D` |
 
 ### Binary & Cryptographic Verification Evidence
 - **`aapt2 dump badging`:**
@@ -65,7 +65,7 @@ Both artifacts are cleanly built (`clean testDebugUnitTest bundleRelease assembl
   - Signed by "CN=DayFlow Mobile, OU=Engineering, O=DayFlow, L=Bengaluru, ST=KA, C=IN"
   jar verified.
   ```
-- **Unit Test Suite (`.\gradlew.bat testDebugUnitTest --no-daemon`):** `BUILD SUCCESSFUL` (**83/83 tests passing**, 0 failures, 0 errors).
+- **Unit Test Suite (`.\gradlew.bat testDebugUnitTest --no-daemon`):** `BUILD SUCCESSFUL` (**84/84 tests passing**, 0 failures, 0 errors).
 
 ---
 

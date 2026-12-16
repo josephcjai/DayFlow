@@ -22,6 +22,7 @@ import com.dayflowapp.mobile.domain.util.CategoryColorValidator
 import com.dayflowapp.mobile.notification.SlotNotificationScheduler
 import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 import java.time.LocalDateTime
+import java.time.LocalTime
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -356,6 +357,22 @@ class SecurityHardeningTest {
 
         val t2 = SlotNotificationScheduler.nextWidgetTickDateTime(LocalDateTime.of(2026, 12, 14, 16, 30))
         assertEquals(LocalDateTime.of(2026, 12, 14, 17, 0, 0, 0), t2)
+    }
+
+    @Test
+    fun widgetRefresher_formatsCompactTimeRangesFor12hAnd24h() {
+        assertEquals(
+            "9:00-9:30 AM",
+            WidgetRefresher.formatWidgetTimeRange(LocalTime.of(9, 0), LocalTime.of(9, 30), is24Hour = false)
+        )
+        assertEquals(
+            "11:30 AM-12:00 PM",
+            WidgetRefresher.formatWidgetTimeRange(LocalTime.of(11, 30), LocalTime.of(12, 0), is24Hour = false)
+        )
+        assertEquals(
+            "09:00 - 09:30",
+            WidgetRefresher.formatWidgetTimeRange(LocalTime.of(9, 0), LocalTime.of(9, 30), is24Hour = true)
+        )
     }
 }
 

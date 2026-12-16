@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.Log
 import androidx.glance.appwidget.updateAll
 import com.dayflowapp.mobile.data.local.ScheduleSlotEntity
+import com.dayflowapp.mobile.domain.util.DateTimeUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.time.LocalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -98,6 +100,27 @@ open class WidgetRefresher @Inject constructor(
 
         private fun resolveTitle(slot: ScheduleSlotEntity): String {
             return slot.plannedTask.trim().ifBlank { slot.actualTask.trim() }
+        }
+
+        /**
+         * Compact time-range label so header title, time range, and refresh button
+         * never overflow horizontally on a 3x2 (180dp) home-screen widget.
+         */
+        fun formatWidgetTimeRange(startTime: LocalTime, endTime: LocalTime, is24Hour: Boolean): String {
+            if (is24Hour) {
+                return "${DateTimeUtils.formatTimeLabel(startTime, true)} - ${DateTimeUtils.formatTimeLabel(endTime, true)}"
+            }
+            val startPeriod = if (startTime.hour >= 12) "PM" else "AM"
+            val endPeriod = if (endTime.hour >= 12) "PM" else "AM"
+            val startHour12 = (startTime.hour % 12).let { if (it == 0) 12 else it }
+            val endHour12 = (endTime.hour % 12).let { if (it == 0) 12 else it }
+            val startStr = String.format("%d:%02d", startHour12, startTime.minute)
+            val endStr = String.format("%d:%02d", endHour12, endTime.minute)
+            return if (startPeriod == endPeriod) {
+                "$startStr-$endStr $endPeriod"
+            } else {
+                "$startStr $startPeriod-$endStr $endPeriod"
+            }
         }
     }
 }

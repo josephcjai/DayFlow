@@ -117,7 +117,7 @@ class DayFlowWidget : GlanceAppWidget() {
 
         val (_, displayStartTime) = DateTimeUtils.parseSlotKey(displaySlot.displaySlotKey)
         val displayEndTime = displayStartTime.plusMinutes(30)
-        val timeRangeLabel = "${DateTimeUtils.formatTimeLabel(displayStartTime, is24Hour)} - ${DateTimeUtils.formatTimeLabel(displayEndTime, is24Hour)}"
+        val timeRangeLabel = WidgetRefresher.formatWidgetTimeRange(displayStartTime, displayEndTime, is24Hour)
         val slotEntity = displaySlot.slot
 
         provideContent {
@@ -140,13 +140,17 @@ class DayFlowWidget : GlanceAppWidget() {
                 Column(
                     modifier = GlanceModifier.fillMaxSize()
                 ) {
-                    // 1. Header Row: Logo, Time Range & Manual Refresh Trigger
+                    // 1. Header Row: explicit height & explicit refresh-button bounds prevent
+                    // Glance 1.1.0 normalizeSizes() from promoting clickable ripple Box/Row to Fill.
                     Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .height(26.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = if (displaySlot.isUpcoming) "DayFlow • Next" else "DayFlow",
+                            modifier = GlanceModifier.defaultWeight(),
                             style = TextStyle(
                                 color = if (displaySlot.isUpcoming) amberAccent else primaryCyan,
                                 fontSize = 13.sp,
@@ -154,7 +158,7 @@ class DayFlowWidget : GlanceAppWidget() {
                             ),
                             maxLines = 1
                         )
-                        Spacer(modifier = GlanceModifier.defaultWeight())
+                        Spacer(modifier = GlanceModifier.width(4.dp))
                         Text(
                             text = timeRangeLabel,
                             style = TextStyle(
@@ -167,9 +171,10 @@ class DayFlowWidget : GlanceAppWidget() {
                         Spacer(modifier = GlanceModifier.width(6.dp))
                         Box(
                             modifier = GlanceModifier
+                                .width(28.dp)
+                                .height(24.dp)
                                 .background(surfaceDark)
                                 .cornerRadius(6.dp)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                 .clickable(actionRunCallback<RefreshWidgetAction>()),
                             contentAlignment = Alignment.Center
                         ) {
@@ -177,9 +182,10 @@ class DayFlowWidget : GlanceAppWidget() {
                                 text = "↻",
                                 style = TextStyle(
                                     color = primaryCyan,
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
-                                )
+                                ),
+                                maxLines = 1
                             )
                         }
                     }
@@ -268,9 +274,11 @@ class DayFlowWidget : GlanceAppWidget() {
 
                     Spacer(modifier = GlanceModifier.height(6.dp))
 
-                    // 3. Bottom Action Row
+                    // 3. Bottom Action Row (explicit height keeps vertical layout consistent across states)
                     Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .height(32.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (slotEntity != null && !displaySlot.isUpcoming && displaySlot.displayTitle.isNotBlank() && slotEntity.status != "Done") {
