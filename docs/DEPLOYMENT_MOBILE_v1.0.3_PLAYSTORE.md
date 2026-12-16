@@ -2,7 +2,7 @@
 
 > **Release:** `v1.0.3` (`versionCode = 4`)  
 > **Prepared:** December 16, 2026  
-> **QA Sign-Off:** Passed full regression + security + notification + widget suites (2026-12-09 & 2026-12-15 QA reports); QA Finding 1 (Glance header `Row` / `↻` refresh button sizing) resolved (`84/84` unit tests passing)  
+> **QA Sign-Off:** Passed full regression + security + notification + widget suites (2026-12-09, 2026-12-15, & 2026-12-16 QA reports); QA Finding 1 & Finding 1b (Glance header `Row` & flat native `Button("↻")` refresh control) resolved (`84/84` unit tests passing)  
 > **Application ID / Package Name:** `com.dayflowapp.mobile`  
 > **SDK Levels:** `compileSdk = 36` / `targetSdk = 36` (Android 16) / `minSdk = 26` (Android 8.0)  
 > **Production API Base URL:** `https://dayflowlive.com/api/`  
@@ -47,8 +47,8 @@ Both artifacts are cleanly built (`testDebugUnitTest bundleRelease assembleRelea
 
 | Artifact | File Path | Local Timestamp | Size | SHA-256 Checksum |
 | :--- | :--- | :---: | :---: | :--- |
-| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-16 12:24:14` | `15,925,140` bytes | `E4CD5BE24526F573345B8F81B3E6008601A10AFC974E73FC83153D7BB7BF0157` |
-| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-16 12:24:07` | `16,414,529` bytes | `2CD4E773DADDC909BC1C95E3E6D4E4857ADAA6F1D63FF81322E4EF87079CF83D` |
+| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-16 18:07:19` | `15,925,100` bytes | `4333F5F1C7F01016B850029495C9E74E79796C9FB77D7A77D5337A225BCCF62D` |
+| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-16 18:07:18` | `16,414,529` bytes | `82A0185EC8AA9C7CB32482BA8F48CF51458955D6B1A861BF40CB0228B1CC587D` |
 
 ### Binary & Cryptographic Verification Evidence
 - **`aapt2 dump badging`:**

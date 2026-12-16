@@ -134,14 +134,14 @@ class DayFlowWidget : GlanceAppWidget() {
                     .fillMaxSize()
                     .background(bgDark)
                     .cornerRadius(16.dp)
-                    .padding(12.dp)
+                    .padding(horizontal = 10.dp, vertical = 12.dp)
                     .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
             ) {
                 Column(
                     modifier = GlanceModifier.fillMaxSize()
                 ) {
-                    // 1. Header Row: explicit height & explicit refresh-button bounds prevent
-                    // Glance 1.1.0 normalizeSizes() from promoting clickable ripple Box/Row to Fill.
+                    // 1. Header Row: explicit height + flat native Glance Button (hasBuiltinRipple=true on API 31+)
+                    // avoids nested Box/Image ripple wrappers so "↻" renders reliably on cold widget binds.
                     Row(
                         modifier = GlanceModifier
                             .fillMaxWidth()
@@ -163,31 +163,25 @@ class DayFlowWidget : GlanceAppWidget() {
                             text = timeRangeLabel,
                             style = TextStyle(
                                 color = textMuted,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium
                             ),
                             maxLines = 1
                         )
-                        Spacer(modifier = GlanceModifier.width(6.dp))
-                        Box(
+                        Spacer(modifier = GlanceModifier.width(4.dp))
+                        Button(
+                            text = "↻",
+                            onClick = actionRunCallback<RefreshWidgetAction>(),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = surfaceDark,
+                                contentColor = primaryCyan
+                            ),
                             modifier = GlanceModifier
-                                .width(28.dp)
-                                .height(24.dp)
-                                .background(surfaceDark)
-                                .cornerRadius(6.dp)
-                                .clickable(actionRunCallback<RefreshWidgetAction>()),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "↻",
-                                style = TextStyle(
-                                    color = primaryCyan,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                maxLines = 1
-                            )
-                        }
+                                .width(32.dp)
+                                .height(26.dp)
+                                .padding(0.dp),
+                            maxLines = 1
+                        )
                     }
 
                     Spacer(modifier = GlanceModifier.height(8.dp))
