@@ -16,7 +16,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 function printBanner() {
   console.log('\n================================================================');
-  console.log('   🛡️  DAYFLOW DEVOPS & ADMINISTRATIVE CLI (v2.10.0)');
+  console.log('   🛡️  DAYFLOW DEVOPS & ADMINISTRATIVE CLI (v2.11.0)');
   console.log('   Zero-Attack-Surface Operations • Strict User Privacy');
   console.log('================================================================\n');
 }

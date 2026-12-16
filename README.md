@@ -17,6 +17,7 @@
 | ⚙️ [**Technical Specification**](docs/TECHNICAL_SPECIFICATION.md) | System architecture, planned vs. actual time-lock mechanics, and design tokens. |
 | 🚀 [**Production Deployment Guide**](docs/DEPLOYMENT_LIGHTSAIL.md) | AWS Lightsail / Docker deployment guide with Nginx reverse proxy. |
 | 🧭 [**Deployment Runbook Standards & Release Checklist**](docs/DEPLOYMENT_RUNBOOK_STANDARDS.md) | Mandatory pre-promotion checklist, exact boot/CLI output templates, and queued deployment improvements. |
+| 🚢 [**v2.11.0 Production Deployment Runbook**](docs/DEPLOYMENT_v2.11.0_PRODUCTION.md) | Step-by-step production runbook, `revoked_tokens`/`email_verified` DB migration ordering, Nginx C2/H3 hardening, and sign-off for `v2.11.0`. |
 | 🚢 [**v2.10.0 Production Deployment Runbook**](docs/DEPLOYMENT_v2.10.0_PRODUCTION.md) | Step-by-step production runbook, DB migration ordering, Admin CLI & Legal verification, and sign-off for `v2.10.0`. |
 | 📜 [**v2.10.0 Production Execution Log**](docs/DEPLOYMENT_v2.10.0_EXECUTION_LOG.md) | Live execution record from production deployment on AWS Lightsail (`v2.10.0` / 2026-11-04). |
 | 🚢 [**v2.9.0 Production Deployment Runbook**](docs/DEPLOYMENT_v2.9.0_PRODUCTION.md) | Step-by-step production runbook, DB migration ordering, execution log & sign-off for `v2.9.0`. |
