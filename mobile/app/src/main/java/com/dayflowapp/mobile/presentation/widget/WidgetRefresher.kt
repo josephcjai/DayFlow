@@ -1,5 +1,7 @@
 package com.dayflowapp.mobile.presentation.widget
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.util.Log
 import androidx.glance.appwidget.updateAll
@@ -9,7 +11,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,21 +30,42 @@ open class WidgetRefresher @Inject constructor(
     @ApplicationContext private val context: Context?
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshLock = Any()
+    private var pendingRefreshJob: Job? = null
 
+    /**
+     * Coalesces rapid back-to-back slot writes/syncs into a single Glance widget update,
+     * and skips Glance/WorkManager spin-up completely when no DayFlow widget is pinned.
+     */
     open fun refreshAsync() {
         val ctx = context ?: return
-        scope.launch {
-            refreshNowInternal(ctx)
+        synchronized(refreshLock) {
+            pendingRefreshJob?.cancel()
+            pendingRefreshJob = scope.launch {
+                delay(DEBOUNCE_MS)
+                refreshNowInternal(ctx)
+            }
         }
     }
 
     open suspend fun refreshNow() {
         val ctx = context ?: return
+        synchronized(refreshLock) {
+            pendingRefreshJob?.cancel()
+            pendingRefreshJob = null
+        }
         refreshNowInternal(ctx)
     }
 
     private suspend fun refreshNowInternal(ctx: Context) {
         try {
+            val appWidgetManager = AppWidgetManager.getInstance(ctx)
+            val widgetIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(ctx, DayFlowWidgetReceiver::class.java)
+            )
+            if (widgetIds.isEmpty()) {
+                return
+            }
             DayFlowWidget().updateAll(ctx)
         } catch (e: Exception) {
             Log.w(TAG, "Widget refresh skipped/failed: ${e.message}")
@@ -49,6 +74,7 @@ open class WidgetRefresher @Inject constructor(
 
     companion object {
         private const val TAG = "WidgetRefresher"
+        private const val DEBOUNCE_MS = 250L
 
         /**
          * Selects the slot to render on the home-screen widget:

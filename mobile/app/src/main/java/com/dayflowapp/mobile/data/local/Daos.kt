@@ -15,6 +15,9 @@ interface ScheduleSlotDao {
     @Query("SELECT * FROM schedule_slots ORDER BY slotKey ASC")
     suspend fun getAllSlots(): List<ScheduleSlotEntity>
 
+    @Query("SELECT * FROM schedule_slots WHERE slotKey LIKE :datePrefix || '%' ORDER BY slotKey ASC")
+    suspend fun getSlotsForDatePrefix(datePrefix: String): List<ScheduleSlotEntity>
+
     @Query("SELECT * FROM schedule_slots WHERE slotKey = :slotKey LIMIT 1")
     suspend fun getSlotByKey(slotKey: String): ScheduleSlotEntity?
 

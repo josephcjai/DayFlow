@@ -138,6 +138,8 @@ private class FakeSlotDao : ScheduleSlotDao {
         flowOf(slots.values.filter { it.weekStart == weekStart })
 
     override suspend fun getSlotByKey(slotKey: String): ScheduleSlotEntity? = slots[slotKey]
+    override suspend fun getSlotsForDatePrefix(datePrefix: String): List<ScheduleSlotEntity> =
+        slots.values.filter { it.slotKey.startsWith(datePrefix) }
 
     override suspend fun upsertSlot(slot: ScheduleSlotEntity) {
         slots[slot.slotKey] = slot

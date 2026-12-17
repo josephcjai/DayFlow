@@ -263,6 +263,8 @@ class FakeScheduleSlotDao : ScheduleSlotDao {
     }
 
     override suspend fun getAllSlots(): List<ScheduleSlotEntity> = slots.values.toList()
+    override suspend fun getSlotsForDatePrefix(datePrefix: String): List<ScheduleSlotEntity> =
+        slots.values.filter { it.slotKey.startsWith(datePrefix) }
 
     override suspend fun clearAllSlots() {
         slots.clear()

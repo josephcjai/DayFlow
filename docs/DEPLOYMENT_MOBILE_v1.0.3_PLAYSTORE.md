@@ -1,8 +1,8 @@
 # DayFlow Mobile — Google Play Store Upload Runbook (`v1.0.3` / `versionCode = 4`)
 
 > **Release:** `v1.0.3` (`versionCode = 4`)  
-> **Prepared:** December 16, 2026  
-> **QA Sign-Off:** Passed full regression + security + notification + widget suites (2026-12-09, 2026-12-15, & 2026-12-16 QA reports); QA Finding 1 & Finding 1b (Glance header `Row` & flat native `Button("↻")` refresh control) resolved (`84/84` unit tests passing)  
+> **Prepared:** December 17, 2026  
+> **QA Sign-Off:** Passed full regression + security + notification + widget suites (2026-12-09, 2026-12-15, & 2026-12-16 QA reports); QA Finding 1, Finding 1b (flat native `Button("↻")`), and cold-bind widget optimization (debounced `WidgetRefresher`, pinned-widget guard, today-only Room query) resolved (`84/84` unit tests passing)  
 > **Application ID / Package Name:** `com.dayflowapp.mobile`  
 > **SDK Levels:** `compileSdk = 36` / `targetSdk = 36` (Android 16) / `minSdk = 26` (Android 8.0)  
 > **Production API Base URL:** `https://dayflowlive.com/api/`  
@@ -47,8 +47,8 @@ Both artifacts are cleanly built (`testDebugUnitTest bundleRelease assembleRelea
 
 | Artifact | File Path | Local Timestamp | Size | SHA-256 Checksum |
 | :--- | :--- | :---: | :---: | :--- |
-| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-16 18:07:19` | `15,925,100` bytes | `4333F5F1C7F01016B850029495C9E74E79796C9FB77D7A77D5337A225BCCF62D` |
-| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-16 18:07:18` | `16,414,529` bytes | `82A0185EC8AA9C7CB32482BA8F48CF51458955D6B1A861BF40CB0228B1CC587D` |
+| **Google Play Bundle (`.aab`)** *(Upload This)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\bundle\release\app-release.aab` | `2026-12-17 14:58:45` | `15,925,952` bytes | `D64174D4B7A9747745AA2AB3057332C95F42A4599A637C960770CF4F5D6DBD18` |
+| **Signed Release APK (`.apk`)** *(Direct Install / Sideload)* | `c:\githubrepo\myrepos\DayFlow-Mobile\mobile\app\build\outputs\apk\release\app-release.apk` | `2026-12-17 14:58:43` | `16,414,529` bytes | `E05392474D2B56F3EBBA5CD7859AFCCCF4F29FFFE9F73CA54C9FBE6C23C564D3` |
 
 ### Binary & Cryptographic Verification Evidence
 - **`aapt2 dump badging`:**

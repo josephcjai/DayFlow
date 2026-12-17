@@ -101,11 +101,11 @@ class DayFlowWidget : GlanceAppWidget() {
         val is24Hour = tokenManager.getTimeFormat() == "24h"
 
         val (displaySlot, activeCategories) = withContext(Dispatchers.IO) {
-            val allSlots = slotDao.getAllSlots()
+            val todaySlots = slotDao.getSlotsForDatePrefix(todayDatePrefix)
             val selected = WidgetRefresher.selectWidgetDisplaySlot(
                 currentSlotKey = currentSlotKey,
                 todayDatePrefix = todayDatePrefix,
-                allSlots = allSlots
+                allSlots = todaySlots
             )
             val cats = try {
                 categoryDao.getActiveCategoriesSync()

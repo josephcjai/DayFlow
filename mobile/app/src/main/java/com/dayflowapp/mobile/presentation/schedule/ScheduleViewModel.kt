@@ -38,8 +38,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import javax.inject.Inject
 import android.content.Context
-import androidx.glance.appwidget.updateAll
-import com.dayflowapp.mobile.presentation.widget.DayFlowWidget
 import dagger.hilt.android.qualifiers.ApplicationContext
 
 sealed class UndoAction {
@@ -324,13 +322,6 @@ class ScheduleViewModel @Inject constructor(
                 editingSlotKey = null,
                 errorMessage = null
             )
-        }
-        viewModelScope.launch {
-            try {
-                DayFlowWidget().updateAll(context)
-            } catch (e: Exception) {
-                // Ignore if no widget placed
-            }
         }
     }
 

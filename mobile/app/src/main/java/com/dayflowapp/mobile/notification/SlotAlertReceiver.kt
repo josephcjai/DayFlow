@@ -4,11 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.glance.appwidget.updateAll
 import com.dayflowapp.mobile.data.local.ScheduleSlotDao
 import com.dayflowapp.mobile.data.remote.TokenManager
 import com.dayflowapp.mobile.domain.model.Category
-import com.dayflowapp.mobile.presentation.widget.DayFlowWidget
+import com.dayflowapp.mobile.presentation.widget.WidgetRefresher
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +26,9 @@ class SlotAlertReceiver : BroadcastReceiver() {
     @Inject
     lateinit var slotDao: ScheduleSlotDao
 
+    @Inject
+    lateinit var widgetRefresher: WidgetRefresher
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         if (action == SlotNotificationScheduler.ACTION_WIDGET_TICK) {
@@ -35,7 +37,7 @@ class SlotAlertReceiver : BroadcastReceiver() {
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    DayFlowWidget().updateAll(context)
+                    widgetRefresher.refreshNow()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error updating Glance widget on boundary tick", e)
                 } finally {
@@ -58,9 +60,9 @@ class SlotAlertReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Always trigger widget refresh on slot boundary
+                // Always trigger widget refresh on slot boundary (skips cleanly if no widget pinned)
                 try {
-                    DayFlowWidget().updateAll(context)
+                    widgetRefresher.refreshNow()
                 } catch (e: Exception) {
                     Log.e(TAG, "Error updating Glance widget", e)
                 }

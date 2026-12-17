@@ -244,6 +244,7 @@ private class FakeScheduleSlotDaoImpl : ScheduleSlotDao {
     private val slots = mutableMapOf<String, ScheduleSlotEntity>()
     override fun getSlotsForWeek(weekStart: String): Flow<List<ScheduleSlotEntity>> = emptyFlow()
     override suspend fun getAllSlots(): List<ScheduleSlotEntity> = slots.values.toList()
+    override suspend fun getSlotsForDatePrefix(datePrefix: String): List<ScheduleSlotEntity> = slots.values.filter { it.slotKey.startsWith(datePrefix) }
     override suspend fun getSlotByKey(slotKey: String): ScheduleSlotEntity? = slots[slotKey]
     override suspend fun upsertSlot(slot: ScheduleSlotEntity) { slots[slot.slotKey] = slot }
     override suspend fun upsertSlots(slots: List<ScheduleSlotEntity>) { slots.forEach { this.slots[it.slotKey] = it } }
